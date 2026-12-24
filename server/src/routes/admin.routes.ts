@@ -1,20 +1,31 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
+import { z } from 'zod';
 import {
   bannerSchema,
   categorySchema,
   convertYerToSar,
+  ORDER_STATUSES,
+  ORDER_STATUS_LABELS,
   paymentAccountSchema,
   productSchema,
   reviewReceiptSchema,
   shippingZoneSchema,
   siteSettingsUpdateSchema,
   updateOrderStatusSchema,
+  type OrderStatus,
   type SarRoundingMode,
 } from '@paradise/shared';
 import { prisma } from '../config/prisma.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import { imageUpload, MAX_IMAGE_BYTES } from '../middleware/upload.js';
+import {
+  CONFIRMED_ORDER_STATUSES,
+  getAdminCustomers,
+  getAdminDashboardAnalytics,
+  normalizeDashboardDays,
+} from '../services/analytics.service.js';
 import { reviewOrderReceipt, updateOrderStatus } from '../services/order.service.js';
 import { computeSetupChecklist, getOrCreateSiteSettings } from '../services/site.service.js';
 import { deleteStoredAsset, getActiveStorageDriver, uploadPublicImage } from '../services/storage.service.js';
@@ -34,10 +45,36 @@ export const adminRouter = Router();
 
 adminRouter.use(requireAuth, requireAdmin);
 
+const toggleActiveSchema = z.object({
+  isActive: z.boolean(),
+});
+
+const toggleProductFieldSchema = z.object({
+  field: z.enum(['isActive', 'isFeatured']),
+  value: z.boolean(),
+});
+
+const updateProductStockSchema = z.object({
+  variantId: z.string().min(1).nullable().optional(),
+  stock: z.number().int().min(0).max(1_000_000),
+});
+
+function escapeCsvCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return String(value);
+  // Neutralize Excel/Sheets formula injection for text values starting with =, +, -, @, tab, or CR.
+  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  }
+  return neutralized;
+}
+
 // ==================== Dashboard Overview ====================
 adminRouter.get(
   '/dashboard',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const days = normalizeDashboardDays(req.query.days);
     const settings = await getOrCreateSiteSettings();
     const exchangeRate = Number(settings.exchangeRateYerPerSar);
     const roundingMode = settings.sarRoundingMode as SarRoundingMode;
@@ -55,7 +92,7 @@ adminRouter.get(
       prisma.order.count({ where: { status: 'RECEIPT_REJECTED_RETRY' } }),
       prisma.order.count(),
       prisma.order.aggregate({
-        where: { status: { in: ['CONFIRMED', 'PREPARING', 'SHIPPED', 'DELIVERED'] } },
+        where: { status: { in: [...CONFIRMED_ORDER_STATUSES] } },
         _sum: { totalYer: true, totalSarSnapshot: true },
         _count: { _all: true },
       }),
@@ -71,6 +108,16 @@ adminRouter.get(
       }),
     ]);
 
+    const confirmedOrdersCount = revenueAgg._count._all;
+    const revenueYer = revenueAgg._sum.totalYer ?? 0;
+    const revenueSar = Number(revenueAgg._sum.totalSarSnapshot ?? 0);
+
+    const analytics = await getAdminDashboardAnalytics(days, {
+      count: confirmedOrdersCount,
+      revenueYer,
+      revenueSar,
+    });
+
     const lowStockProducts = activeProducts
       .map((p) => mapProduct(p, exchangeRate, roundingMode))
       .filter((p) => p.totalAvailableStock <= p.lowStockThreshold)
@@ -80,16 +127,22 @@ adminRouter.get(
     const completedSetupCount = setupChecklist.filter((c) => c.done).length;
 
     res.json({
+      windowDays: analytics.windowDays,
       stats: {
         pendingReviewCount,
         retryCount,
         totalOrdersCount,
-        confirmedOrdersCount: revenueAgg._count._all,
-        revenueYer: revenueAgg._sum.totalYer ?? 0,
-        revenueSar: Number(revenueAgg._sum.totalSarSnapshot ?? 0),
+        confirmedOrdersCount,
+        revenueYer,
+        revenueSar,
         lowStockCount: lowStockProducts.length,
         activeProductsCount: activeProducts.length,
+        ...analytics.stats,
       },
+      salesSeries: analytics.salesSeries,
+      ordersByStatus: analytics.ordersByStatus,
+      revenueByCategory: analytics.revenueByCategory,
+      topProducts: analytics.topProducts,
       storageDriver: getActiveStorageDriver(),
       setupChecklist,
       setupProgress: {
@@ -99,6 +152,16 @@ adminRouter.get(
       lowStockProducts,
       recentOrders: recentOrders.map((o) => mapOrder(o, { includeSignedReceipts: false })),
     });
+  })
+);
+
+// ==================== Customers Directory ====================
+adminRouter.get(
+  '/customers',
+  asyncHandler(async (req, res) => {
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    const customers = await getAdminCustomers(search);
+    res.json({ customers });
   })
 );
 
@@ -405,6 +468,21 @@ adminRouter.put(
   })
 );
 
+adminRouter.patch(
+  '/banners/:id/toggle',
+  asyncHandler(async (req, res) => {
+    const input = toggleActiveSchema.parse(req.body);
+    const existing = await prisma.banner.findUnique({ where: { id: req.params.id } });
+    if (!existing) throw new AppError(404, 'البانر غير موجود', 'NOT_FOUND');
+
+    const updated = await prisma.banner.update({
+      where: { id: existing.id },
+      data: { isActive: input.isActive },
+    });
+    res.json({ banner: mapBanner(updated) });
+  })
+);
+
 adminRouter.delete(
   '/banners/:id',
   asyncHandler(async (req, res) => {
@@ -487,6 +565,22 @@ adminRouter.put(
       await deleteStoredAsset(existing.imagePublicId, 'upload');
     }
 
+    res.json({ category: mapCategory(updated) });
+  })
+);
+
+adminRouter.patch(
+  '/categories/:id/toggle',
+  asyncHandler(async (req, res) => {
+    const input = toggleActiveSchema.parse(req.body);
+    const existing = await prisma.category.findUnique({ where: { id: req.params.id } });
+    if (!existing) throw new AppError(404, 'القسم غير موجود', 'NOT_FOUND');
+
+    const updated = await prisma.category.update({
+      where: { id: existing.id },
+      data: { isActive: input.isActive },
+      include: { _count: { select: { products: true } } },
+    });
     res.json({ category: mapCategory(updated) });
   })
 );
@@ -794,6 +888,170 @@ adminRouter.delete(
   })
 );
 
+adminRouter.patch(
+  '/products/:id/toggle',
+  asyncHandler(async (req, res) => {
+    const input = toggleProductFieldSchema.parse(req.body);
+    const settings = await getOrCreateSiteSettings();
+
+    const existing = await prisma.product.findUnique({ where: { id: req.params.id } });
+    if (!existing) throw new AppError(404, 'المنتج غير موجود', 'NOT_FOUND');
+
+    const updated = await prisma.product.update({
+      where: { id: existing.id },
+      data: { [input.field]: input.value },
+      include: {
+        category: { select: { nameAr: true, slug: true } },
+        images: true,
+        variants: true,
+      },
+    });
+
+    res.json({
+      product: mapProduct(
+        updated,
+        Number(settings.exchangeRateYerPerSar),
+        settings.sarRoundingMode as SarRoundingMode
+      ),
+    });
+  })
+);
+
+adminRouter.patch(
+  '/products/:id/stock',
+  asyncHandler(async (req, res) => {
+    const input = updateProductStockSchema.parse(req.body);
+    const settings = await getOrCreateSiteSettings();
+
+    const existing = await prisma.product.findUnique({
+      where: { id: req.params.id },
+      include: { variants: true },
+    });
+    if (!existing) throw new AppError(404, 'المنتج غير موجود', 'NOT_FOUND');
+
+    if (input.variantId) {
+      const variant = existing.variants.find((v) => v.id === input.variantId);
+      if (!variant) throw new AppError(404, 'المتغير غير موجود', 'VARIANT_NOT_FOUND');
+      await prisma.productVariant.update({
+        where: { id: variant.id },
+        data: { stock: input.stock },
+      });
+    } else {
+      if (existing.hasVariants) {
+        throw new AppError(
+          400,
+          'هذا المنتج يحتوي على متغيرات؛ يرجى تحديد المتغير لتحديث مخزونه',
+          'VARIANT_REQUIRED'
+        );
+      }
+      await prisma.product.update({
+        where: { id: existing.id },
+        data: { stock: input.stock },
+      });
+    }
+
+    const updated = await prisma.product.findUniqueOrThrow({
+      where: { id: existing.id },
+      include: {
+        category: { select: { nameAr: true, slug: true } },
+        images: true,
+        variants: true,
+      },
+    });
+
+    res.json({
+      product: mapProduct(
+        updated,
+        Number(settings.exchangeRateYerPerSar),
+        settings.sarRoundingMode as SarRoundingMode
+      ),
+    });
+  })
+);
+
+adminRouter.post(
+  '/products/:id/duplicate',
+  asyncHandler(async (req, res) => {
+    const settings = await getOrCreateSiteSettings();
+    const source = await prisma.product.findUnique({
+      where: { id: req.params.id },
+      include: { images: true, variants: true },
+    });
+    if (!source) throw new AppError(404, 'المنتج غير موجود', 'NOT_FOUND');
+
+    let suffix = crypto.randomBytes(2).toString('hex');
+    let slug = `${source.slug}-copy-${suffix}`;
+    // Guard against the rare 16-bit suffix collision.
+    while (await prisma.product.findUnique({ where: { slug }, select: { id: true } })) {
+      suffix = crypto.randomBytes(2).toString('hex');
+      slug = `${source.slug}-copy-${suffix}`;
+    }
+
+    const upperSuffix = suffix.toUpperCase();
+    const cloned = await prisma.product.create({
+      data: {
+        categoryId: source.categoryId,
+        nameAr: `${source.nameAr} (نسخة)`,
+        slug,
+        sku: source.sku ? `${source.sku}-COPY-${upperSuffix}` : null,
+        shortDescriptionAr: source.shortDescriptionAr,
+        descriptionAr: source.descriptionAr,
+        priceYer: source.priceYer,
+        compareAtPriceYer: source.compareAtPriceYer,
+        stock: source.hasVariants ? 0 : source.stock,
+        lowStockThreshold: source.lowStockThreshold,
+        hasVariants: source.hasVariants,
+        isFeatured: false,
+        isActive: false,
+        images:
+          source.images.length > 0
+            ? {
+                create: [...source.images]
+                  .sort((a, b) => a.sortOrder - b.sortOrder)
+                  .map((img) => ({
+                    url: img.url,
+                    // Intentionally null so deleting the draft copy does not delete the original asset from storage.
+                    publicId: null,
+                    altAr: img.altAr,
+                    isPrimary: img.isPrimary,
+                    sortOrder: img.sortOrder,
+                  })),
+              }
+            : undefined,
+        variants:
+          source.hasVariants && source.variants.length > 0
+            ? {
+                create: [...source.variants]
+                  .sort((a, b) => a.sortOrder - b.sortOrder)
+                  .map((v) => ({
+                    labelAr: v.labelAr,
+                    attributes: v.attributes ?? {},
+                    sku: v.sku ? `${v.sku}-COPY-${upperSuffix}` : null,
+                    priceYer: v.priceYer,
+                    stock: v.stock,
+                    isActive: v.isActive,
+                    sortOrder: v.sortOrder,
+                  })),
+              }
+            : undefined,
+      },
+      include: {
+        category: { select: { nameAr: true, slug: true } },
+        images: true,
+        variants: true,
+      },
+    });
+
+    res.status(201).json({
+      product: mapProduct(
+        cloned,
+        Number(settings.exchangeRateYerPerSar),
+        settings.sarRoundingMode as SarRoundingMode
+      ),
+    });
+  })
+);
+
 adminRouter.delete(
   '/products/:id',
   asyncHandler(async (req, res) => {
@@ -836,6 +1094,92 @@ adminRouter.get(
     res.json({
       orders: orders.map((o) => mapOrder(o, { includeSignedReceipts: false })),
     });
+  })
+);
+
+adminRouter.get(
+  '/orders/export',
+  asyncHandler(async (req, res) => {
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'ALL';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const where: Record<string, unknown> = {};
+    if (rawStatus && rawStatus !== 'ALL') {
+      if (!(ORDER_STATUSES as readonly string[]).includes(rawStatus)) {
+        throw new AppError(400, 'حالة الطلب غير صالحة', 'INVALID_ORDER_STATUS');
+      }
+      where.status = rawStatus;
+    }
+    if (search) {
+      where.OR = [
+        { orderNumber: { contains: search, mode: 'insensitive' } },
+        { customerName: { contains: search, mode: 'insensitive' } },
+        { customerPhone: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    const orders = await prisma.order.findMany({
+      where,
+      include: { items: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const headers = [
+      'رقم الطلب',
+      'الحالة',
+      'اسم العميل',
+      'رقم الهاتف',
+      'المدينة',
+      'العنوان',
+      'المجموع الفرعي (ر.ي)',
+      'تكلفة الشحن (ر.ي)',
+      'الإجمالي (ر.ي)',
+      'الإجمالي (ر.س)',
+      'طريقة الدفع',
+      'عدد القطع',
+      'المنتجات',
+      'ملاحظات العميل',
+      'تاريخ الإنشاء',
+    ];
+
+    const rows = orders.map((order) => {
+      const statusLabel = ORDER_STATUS_LABELS[order.status as OrderStatus] ?? order.status;
+      const itemsCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+      const itemsSummary = order.items
+        .map((item) => {
+          const variant = item.variantLabelAr ? ` (${item.variantLabelAr})` : '';
+          return `${item.productNameAr}${variant} × ${item.quantity}`;
+        })
+        .join(' | ');
+      const createdAtText = order.createdAt.toISOString().replace('T', ' ').slice(0, 16);
+
+      return [
+        order.orderNumber,
+        statusLabel,
+        order.customerName,
+        order.customerPhone,
+        order.cityNameSnapshot,
+        order.addressDetails,
+        order.subtotalYer,
+        order.shippingFeeYer,
+        order.totalYer,
+        Number(order.totalSarSnapshot),
+        order.paymentMethodNameSnapshot,
+        itemsCount,
+        itemsSummary,
+        order.customerNotes,
+        createdAtText,
+      ];
+    });
+
+    const csvLines = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(','));
+    const csvContent = `\uFEFF${csvLines.join('\r\n')}\r\n`;
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="paradise-orders-${dateStamp}.csv"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(csvContent);
   })
 );
 

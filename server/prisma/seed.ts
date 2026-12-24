@@ -166,7 +166,7 @@ async function main() {
     categories.set(cat.slug, record.id);
   }
 
-  // 7. Seed 9 cohesive products (mix of simple and variant-based)
+  // 7. Seed 9 cohesive products (mix of simple and variant-based), each with 3 gallery images
   const productDefs = [
     {
       categorySlug: 'electronics',
@@ -181,7 +181,7 @@ async function main() {
       stock: 0,
       hasVariants: true,
       isFeatured: true,
-      imageUrl: '/seed/headphones.jpg',
+      galleryUrls: ['/seed/headphones.jpg', '/seed/banner-offers.jpg', '/seed/lamp.jpg'],
       variants: [
         { labelAr: 'زيتوني / رملي', attributes: { اللون: 'زيتوني / رملي' }, sku: 'PRD-HP-01-OLV', priceYer: null, stock: 8 },
         { labelAr: 'رملي كامل', attributes: { اللون: 'رملي كامل' }, sku: 'PRD-HP-01-SND', priceYer: 29500, stock: 5 },
@@ -200,7 +200,7 @@ async function main() {
       stock: 0,
       hasVariants: true,
       isFeatured: true,
-      imageUrl: '/seed/perfume.jpg',
+      galleryUrls: ['/seed/perfume.jpg', '/seed/banner-main.jpg', '/seed/vase.jpg'],
       variants: [
         { labelAr: '50 مل', attributes: { الحجم: '50 مل' }, sku: 'PRD-PF-01-50', priceYer: 19600, stock: 12 },
         { labelAr: '100 مل', attributes: { الحجم: '100 مل' }, sku: 'PRD-PF-01-100', priceYer: 31500, stock: 6 },
@@ -219,7 +219,7 @@ async function main() {
       stock: 9,
       hasVariants: false,
       isFeatured: true,
-      imageUrl: '/seed/bag.jpg',
+      galleryUrls: ['/seed/bag.jpg', '/seed/banner-main.jpg', '/seed/sunglasses.jpg'],
       variants: [],
     },
     {
@@ -235,7 +235,7 @@ async function main() {
       stock: 7,
       hasVariants: false,
       isFeatured: true,
-      imageUrl: '/seed/watch.jpg',
+      galleryUrls: ['/seed/watch.jpg', '/seed/banner-main.jpg', '/seed/bag.jpg'],
       variants: [],
     },
     {
@@ -251,7 +251,7 @@ async function main() {
       stock: 11,
       hasVariants: false,
       isFeatured: true,
-      imageUrl: '/seed/lamp.jpg',
+      galleryUrls: ['/seed/lamp.jpg', '/seed/banner-offers.jpg', '/seed/coffee.jpg'],
       variants: [],
     },
     {
@@ -267,7 +267,7 @@ async function main() {
       stock: 15,
       hasVariants: false,
       isFeatured: true,
-      imageUrl: '/seed/vase.jpg',
+      galleryUrls: ['/seed/vase.jpg', '/seed/banner-offers.jpg', '/seed/lamp.jpg'],
       variants: [],
     },
     {
@@ -283,7 +283,7 @@ async function main() {
       stock: 0,
       hasVariants: true,
       isFeatured: false,
-      imageUrl: '/seed/shirt.jpg',
+      galleryUrls: ['/seed/shirt.jpg', '/seed/banner-main.jpg', '/seed/watch.jpg'],
       variants: [
         { labelAr: 'مقاس M', attributes: { المقاس: 'M' }, sku: 'PRD-SH-01-M', priceYer: null, stock: 6 },
         { labelAr: 'مقاس L', attributes: { المقاس: 'L' }, sku: 'PRD-SH-01-L', priceYer: null, stock: 10 },
@@ -303,7 +303,7 @@ async function main() {
       stock: 3, // Intentionally low stock to showcase admin low-stock alert!
       hasVariants: false,
       isFeatured: false,
-      imageUrl: '/seed/sunglasses.jpg',
+      galleryUrls: ['/seed/sunglasses.jpg', '/seed/banner-main.jpg', '/seed/shirt.jpg'],
       variants: [],
     },
     {
@@ -319,14 +319,46 @@ async function main() {
       stock: 18,
       hasVariants: false,
       isFeatured: true,
-      imageUrl: '/seed/coffee.jpg',
+      galleryUrls: ['/seed/coffee.jpg', '/seed/banner-offers.jpg', '/seed/vase.jpg'],
       variants: [],
     },
   ];
 
   for (const prod of productDefs) {
-    const existing = await prisma.product.findUnique({ where: { slug: prod.slug } });
-    if (existing) continue;
+    const existing = await prisma.product.findUnique({
+      where: { slug: prod.slug },
+      include: { images: true },
+    });
+
+    if (existing) {
+      // Idempotently backfill missing secondary/gallery images without duplicating existing URLs.
+      const existingUrls = new Set(existing.images.map((img) => img.url));
+      let hasPrimary = existing.images.some((img) => img.isPrimary);
+      let nextSortOrder =
+        existing.images.length > 0
+          ? Math.max(...existing.images.map((img) => img.sortOrder)) + 1
+          : 0;
+
+      for (let idx = 0; idx < prod.galleryUrls.length; idx += 1) {
+        const url = prod.galleryUrls[idx];
+        if (existingUrls.has(url)) continue;
+        const makePrimary = !hasPrimary && idx === 0;
+        await prisma.productImage.create({
+          data: {
+            productId: existing.id,
+            url,
+            altAr: idx === 0 ? prod.nameAr : `${prod.nameAr} — صورة إضافية ${idx}`,
+            isPrimary: makePrimary,
+            sortOrder: nextSortOrder,
+          },
+        });
+        existingUrls.add(url);
+        if (makePrimary) hasPrimary = true;
+        nextSortOrder += 1;
+      }
+      continue;
+    }
+
     const categoryId = categories.get(prod.categorySlug);
     if (!categoryId) continue;
 
@@ -345,12 +377,12 @@ async function main() {
         isFeatured: prod.isFeatured,
         isActive: true,
         images: {
-          create: {
-            url: prod.imageUrl,
-            altAr: prod.nameAr,
-            isPrimary: true,
-            sortOrder: 0,
-          },
+          create: prod.galleryUrls.map((url, idx) => ({
+            url,
+            altAr: idx === 0 ? prod.nameAr : `${prod.nameAr} — صورة إضافية ${idx}`,
+            isPrimary: idx === 0,
+            sortOrder: idx,
+          })),
         },
         variants: prod.hasVariants
           ? {

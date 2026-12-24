@@ -1,7 +1,7 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ShieldCheck, Truck, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowLeft, ShieldCheck, Truck, RefreshCw, Sparkles, Grid2x2, LayoutGrid } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { apiFetch, apiUrl, type BannerDTO, type CategoryDTO, type ProductListResponse } from '../../lib/api';
 import { useSiteConfig } from '../../context/SiteConfigContext';
@@ -10,8 +10,28 @@ import { ProductCard3D } from '../../components/store/ProductCard3D';
 
 const Hero3DScene = lazy(() => import('../../components/three/Hero3DScene'));
 
+const GRID_STORAGE_KEY = 'paradise_product_grid_cols';
+
+function readInitialGridCols(): 2 | 4 {
+  try {
+    return window.localStorage.getItem(GRID_STORAGE_KEY) === '4' ? 4 : 2;
+  } catch {
+    return 2;
+  }
+}
+
 export function HomePage() {
   const { settings, fmtYer } = useSiteConfig();
+  const [gridCols, setGridCols] = useState<2 | 4>(readInitialGridCols);
+
+  const handleGridColsChange = (cols: 2 | 4) => {
+    setGridCols(cols);
+    try {
+      window.localStorage.setItem(GRID_STORAGE_KEY, String(cols));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const { data: bannersData } = useQuery<{ banners: BannerDTO[] }>({
     queryKey: ['banners'],
@@ -123,12 +143,12 @@ export function HomePage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4 md:gap-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4 md:gap-6">
             {categories.map((cat) => (
               <Link
                 key={cat.id}
                 to={`/products?category=${cat.slug}`}
-                className="group relative overflow-hidden rounded-[1.75rem] bg-sand-card border border-white/70 shadow-card hover:shadow-card-hover"
+                className="group relative overflow-hidden rounded-[1.5rem] sm:rounded-[1.75rem] bg-sand-card border border-white/70 shadow-card hover:shadow-card-hover"
               >
                 <div className="aspect-[4/5] w-full overflow-hidden bg-sand-light">
                   {cat.imageUrl && (
@@ -140,10 +160,10 @@ export function HomePage() {
                     />
                   )}
                 </div>
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-olive-deep/90 via-olive-deep/45 to-transparent p-4 pt-12 text-right">
-                  <h3 className="text-base sm:text-lg font-bold text-sand-white">{cat.nameAr}</h3>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-olive-deep/90 via-olive-deep/45 to-transparent p-3.5 sm:p-4 pt-10 sm:pt-12 text-right">
+                  <h3 className="text-sm sm:text-lg font-bold text-sand-white">{cat.nameAr}</h3>
                   {typeof cat.productCount === 'number' && (
-                    <span className="mt-0.5 inline-block text-xs font-medium text-sun tabular-nums">
+                    <span className="mt-0.5 inline-block text-[11px] sm:text-xs font-medium text-sun tabular-nums">
                       {cat.productCount} منتج
                     </span>
                   )}
@@ -191,23 +211,65 @@ export function HomePage() {
 
       {/* ==================== FEATURED PRODUCTS ==================== */}
       <section className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="flex items-end justify-between gap-4 mb-8">
+        <div className="flex flex-wrap items-end justify-between gap-4 mb-6 sm:mb-8">
           <div>
             <h2 className="text-2xl sm:text-3xl font-bold text-olive-deep">اختيارات {settings.storeNameAr} المميزة</h2>
             <p className="mt-1 text-sm text-ink-soft">
               أسعار واضحة بالريال اليمني مع تحويل فوري للسعودي حسب سعر الصرف الحالي.
             </p>
           </div>
-          <Link to="/products" className="text-sm font-bold text-olive hover:text-olive-deep inline-flex items-center gap-1">
-            عرض الكل
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
+          <div className="flex items-center gap-3">
+            <div
+              role="group"
+              aria-label="تخطيط شبكة المنتجات المميزة"
+              className="hidden md:inline-flex items-center rounded-xl bg-sand-white/90 border border-olive/20 p-1 shadow-sm"
+            >
+              <button
+                type="button"
+                onClick={() => handleGridColsChange(2)}
+                aria-pressed={gridCols === 2}
+                title="شبكة ×2"
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  gridCols === 2
+                    ? 'bg-olive text-sand-white shadow-sm'
+                    : 'text-olive-deep hover:bg-olive/10'
+                }`}
+              >
+                <Grid2x2 className="h-3.5 w-3.5" />
+                <span className="tabular-nums">×2</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleGridColsChange(4)}
+                aria-pressed={gridCols === 4}
+                title="شبكة ×4"
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  gridCols === 4
+                    ? 'bg-olive text-sand-white shadow-sm'
+                    : 'text-olive-deep hover:bg-olive/10'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="tabular-nums">×4</span>
+              </button>
+            </div>
+            <Link to="/products" className="text-sm font-bold text-olive hover:text-olive-deep inline-flex items-center gap-1">
+              عرض الكل
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          </div>
         </div>
 
         {loadingFeatured ? (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            className={
+              gridCols === 4
+                ? 'grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4'
+                : 'grid grid-cols-2 gap-3 sm:gap-5 lg:gap-6'
+            }
+          >
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-96 animate-pulse rounded-[1.5rem] bg-sand-light/80" />
+              <div key={i} className="h-64 sm:h-96 animate-pulse rounded-[1.25rem] sm:rounded-[1.5rem] bg-sand-light/80" />
             ))}
           </div>
         ) : featured.length === 0 ? (
@@ -215,7 +277,13 @@ export function HomePage() {
             لا توجد منتجات مميزة حالياً.
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            className={
+              gridCols === 4
+                ? 'grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4'
+                : 'grid grid-cols-2 gap-3 sm:gap-5 lg:gap-6'
+            }
+          >
             {featured.map((product) => (
               <ProductCard3D key={product.id} product={product} />
             ))}

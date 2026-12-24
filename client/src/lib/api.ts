@@ -131,22 +131,81 @@ export interface OrderDTO {
   statusHistory: OrderStatusHistoryDTO[];
 }
 
+export interface DashboardSalesPointDTO {
+  date: string;
+  label: string;
+  revenueYer: number;
+  revenueSar: number;
+  ordersCount: number;
+}
+
+export interface DashboardStatusCountDTO {
+  status: OrderStatus;
+  count: number;
+}
+
+export interface DashboardCategoryRevenueDTO {
+  categoryId: string;
+  nameAr: string;
+  revenueYer: number;
+  revenueSar: number;
+  unitsSold: number;
+}
+
+export interface DashboardTopProductDTO {
+  productId: string | null;
+  nameAr: string;
+  imageUrl: string | null;
+  unitsSold: number;
+  revenueYer: number;
+}
+
 export interface AdminDashboardDTO {
+  windowDays?: 7 | 30;
   stats: {
     pendingReviewCount: number;
     retryCount: number;
     totalOrdersCount: number;
     confirmedOrdersCount: number;
+    cancelledOrdersCount: number;
     revenueYer: number;
     revenueSar: number;
+    averageOrderValueYer: number;
+    averageOrderValueSar: number;
+    customersCount: number;
+    registeredCustomersCount?: number;
+    guestBuyersCount?: number;
+    repeatCustomersCount: number;
     lowStockCount: number;
     activeProductsCount: number;
+    categoriesCount: number;
+    activeBannersCount: number;
   };
+  salesSeries: DashboardSalesPointDTO[];
+  ordersByStatus: DashboardStatusCountDTO[];
+  revenueByCategory: DashboardCategoryRevenueDTO[];
+  topProducts: DashboardTopProductDTO[];
   storageDriver: 'cloudinary' | 'local';
   setupChecklist: SetupChecklistItem[];
   setupProgress: { completed: number; total: number };
   lowStockProducts: ProductDTO[];
   recentOrders: OrderDTO[];
+}
+
+export interface AdminCustomerDTO {
+  id: string | null;
+  name: string;
+  phone: string;
+  isRegistered: boolean;
+  ordersCount: number;
+  totalSpentYer: number;
+  totalSpentSar: number;
+  lastOrderAt: string | null;
+  createdAt: string | null;
+}
+
+export interface AdminCustomersResponse {
+  customers: AdminCustomerDTO[];
 }
 
 export interface ProductListResponse {

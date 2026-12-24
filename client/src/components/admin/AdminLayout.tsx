@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Settings,
   ShoppingCart,
+  Users,
   Package,
   FolderTree,
   Image as ImageIcon,
@@ -18,6 +19,7 @@ import { useAuth } from '../../context/AuthContext';
 const NAV_ITEMS = [
   { to: '/admin', label: 'نظرة عامة', icon: LayoutDashboard, end: true },
   { to: '/admin/orders', label: 'الطلبات والإيصالات', icon: ShoppingCart },
+  { to: '/admin/customers', label: 'العملاء', icon: Users },
   { to: '/admin/products', label: 'المنتجات والمخزون', icon: Package },
   { to: '/admin/categories', label: 'الأقسام', icon: FolderTree },
   { to: '/admin/banners', label: 'البانرات والعروض', icon: ImageIcon },
