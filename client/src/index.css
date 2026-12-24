@@ -1,0 +1,197 @@
+@import "tailwindcss";
+
+@theme {
+  /* =============================================================
+     Paradise (بارادايس) — 60 / 30 / 10 Brand Design Tokens
+     Primary 60%:   #D8C3A0 (Warm Sand)
+     Secondary 30%: #5B5E3C (Deep Olive)
+     Accent 10%:    #FFD21F (Sun Gold)
+     ============================================================= */
+  --color-sand-base: #D8C3A0;
+  --color-sand-soft: #E5D4B8;
+  --color-sand-light: #EFE5D3;
+  --color-sand-card: #F6F0E4;
+  --color-sand-white: #FBF8F2;
+  --color-sand-border: #C4AC85;
+  --color-sand-deep: #B5996F;
+
+  --color-olive: #5B5E3C;
+  --color-olive-hover: #4B4E30;
+  --color-olive-dark: #3B3E25;
+  --color-olive-deep: #262818;
+  --color-olive-muted: #6E714D;
+  --color-olive-tint: #E4E4D6;
+
+  --color-sun: #FFD21F;
+  --color-sun-hover: #EBC00C;
+  --color-sun-soft: #FFF2B2;
+
+  --color-ink: #262818;
+  --color-ink-soft: #4A4D33;
+  --color-ink-deep: #1A1C10;
+
+  --font-sans: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-latin: "Plus Jakarta Sans", "IBM Plex Sans Arabic", sans-serif;
+
+  --shadow-studio: 0 24px 60px -24px rgba(38, 40, 24, 0.24), 0 8px 20px -10px rgba(38, 40, 24, 0.12);
+  --shadow-card: 0 12px 32px -16px rgba(38, 40, 24, 0.18), 0 2px 8px -2px rgba(38, 40, 24, 0.08);
+  --shadow-card-hover: 0 26px 48px -18px rgba(38, 40, 24, 0.28), 0 10px 24px -8px rgba(38, 40, 24, 0.14);
+  --shadow-float: 0 18px 42px -12px rgba(38, 40, 24, 0.28);
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    font-family: var(--font-sans);
+    background-color: var(--color-sand-base);
+    color: var(--color-ink);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(circle at 12% 8%, rgba(251, 248, 242, 0.62) 0%, rgba(216, 195, 160, 0) 48%),
+      radial-gradient(circle at 88% 22%, rgba(91, 94, 60, 0.12) 0%, rgba(216, 195, 160, 0) 42%),
+      linear-gradient(180deg, #E3D1B3 0%, #D8C3A0 42%, #CFB791 100%);
+    background-attachment: fixed;
+    overflow-x: clip;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: 180ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.font-latin {
+  font-family: var(--font-latin);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  /* Studio Glass & Depth Surfaces */
+  .surface-glass {
+    background: rgba(246, 240, 228, 0.78);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    box-shadow: var(--shadow-card);
+  }
+
+  .surface-olive-glass {
+    background: rgba(91, 94, 60, 0.94);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: var(--shadow-float);
+  }
+
+  .surface-plinth {
+    background: linear-gradient(160deg, #FBF8F2 0%, #EFE5D3 62%, #E5D4B8 100%);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    box-shadow: var(--shadow-studio);
+  }
+
+  /* 3D Perspective utilities for Product Cards & Fallback Hero */
+  .perspective-1200 {
+    perspective: 1200px;
+  }
+
+  .preserve-3d {
+    transform-style: preserve-3d;
+  }
+
+  .btn-sun {
+    background-color: var(--color-sun);
+    color: var(--color-ink-deep);
+    font-weight: 700;
+    box-shadow: 0 10px 24px -10px rgba(38, 40, 24, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  }
+
+  .btn-sun:hover:not(:disabled) {
+    background-color: var(--color-sun-hover);
+    transform: translateY(-1px);
+    box-shadow: 0 16px 30px -12px rgba(38, 40, 24, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  }
+
+  .btn-olive {
+    background-color: var(--color-olive);
+    color: var(--color-sand-white);
+    font-weight: 600;
+    box-shadow: 0 10px 22px -10px rgba(38, 40, 24, 0.36);
+  }
+
+  .btn-olive:hover:not(:disabled) {
+    background-color: var(--color-olive-hover);
+    transform: translateY(-1px);
+  }
+
+  .btn-outline-olive {
+    background-color: rgba(251, 248, 242, 0.68);
+    color: var(--color-olive-deep);
+    border: 1.5px solid rgba(91, 94, 60, 0.38);
+    font-weight: 600;
+  }
+
+  .btn-outline-olive:hover:not(:disabled) {
+    background-color: var(--color-sand-white);
+    border-color: var(--color-olive);
+  }
+
+  .input-paradise {
+    width: 100%;
+    border-radius: 0.875rem;
+    border: 1.5px solid rgba(91, 94, 60, 0.25);
+    background-color: #FBF8F2;
+    padding: 0.7rem 0.95rem;
+    color: var(--color-ink);
+    outline: none;
+  }
+
+  .input-paradise:focus {
+    border-color: var(--color-olive);
+    box-shadow: 0 0 0 4px rgba(255, 210, 31, 0.28);
+  }
+
+  .input-paradise::placeholder {
+    color: rgba(74, 77, 51, 0.56);
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: #E5D4B8;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #8B8E69;
+  border-radius: 999px;
+  border: 2px solid #E5D4B8;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #5B5E3C;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

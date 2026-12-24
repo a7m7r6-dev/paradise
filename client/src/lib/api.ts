@@ -1,0 +1,167 @@
+import type {
+  AuthUserDTO,
+  BannerDTO,
+  CategoryDTO,
+  OrderStatus,
+  ProductDTO,
+  PublicSitePayload,
+  ReceiptStatus,
+  SetupChecklistItem,
+  ShippingZoneDTO,
+  SiteConfigDTO,
+  PaymentAccountDTO,
+} from '@paradise/shared';
+
+const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
+
+export function apiUrl(path: string): string {
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  return `${API_BASE}${path}`;
+}
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+  public readonly details?: unknown;
+
+  constructor(status: number, message: string, code = 'API_ERROR', details?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isFormData = init.body instanceof FormData;
+  const headers = new Headers(init.headers);
+  if (!isFormData && !headers.has('Content-Type') && init.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(apiUrl(path), {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!res.ok) {
+    const errObj = (data ?? {}) as { error?: string; code?: string; details?: unknown };
+    throw new ApiError(
+      res.status,
+      errObj.error || 'حدث خطأ أثناء الاتصال بالخادم',
+      errObj.code || 'REQUEST_FAILED',
+      errObj.details
+    );
+  }
+
+  return data as T;
+}
+
+export interface OrderItemDTO {
+  id: string;
+  productId: string | null;
+  variantId: string | null;
+  productNameAr: string;
+  variantLabelAr: string | null;
+  imageUrl: string | null;
+  sku: string | null;
+  unitPriceYer: number;
+  unitPriceSar: number;
+  quantity: number;
+  lineTotalYer: number;
+  lineTotalSar: number;
+}
+
+export interface PaymentReceiptDTO {
+  id: string;
+  status: ReceiptStatus;
+  rejectionReason: string;
+  senderName: string;
+  transferReference: string;
+  uploadedAt: string;
+  reviewedAt: string | null;
+  signedUrl: string | null;
+}
+
+export interface OrderStatusHistoryDTO {
+  id: string;
+  fromStatus: OrderStatus | null;
+  toStatus: OrderStatus;
+  note: string;
+  createdAt: string;
+}
+
+export interface OrderDTO {
+  id: string;
+  orderNumber: string;
+  status: OrderStatus;
+  customerName: string;
+  customerPhone: string;
+  cityNameSnapshot: string;
+  addressDetails: string;
+  customerNotes: string;
+  subtotalYer: number;
+  shippingFeeYer: number;
+  totalYer: number;
+  exchangeRateSnapshot: number;
+  sarRoundingModeSnapshot: string;
+  subtotalSarSnapshot: number;
+  shippingFeeSarSnapshot: number;
+  totalSarSnapshot: number;
+  paymentMethodNameSnapshot: string;
+  paymentAccountSnapshot: string;
+  paymentCurrencySnapshot: 'YER' | 'SAR';
+  stockRestored: boolean;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+  items: OrderItemDTO[];
+  receipts: PaymentReceiptDTO[];
+  statusHistory: OrderStatusHistoryDTO[];
+}
+
+export interface AdminDashboardDTO {
+  stats: {
+    pendingReviewCount: number;
+    retryCount: number;
+    totalOrdersCount: number;
+    confirmedOrdersCount: number;
+    revenueYer: number;
+    revenueSar: number;
+    lowStockCount: number;
+    activeProductsCount: number;
+  };
+  storageDriver: 'cloudinary' | 'local';
+  setupChecklist: SetupChecklistItem[];
+  setupProgress: { completed: number; total: number };
+  lowStockProducts: ProductDTO[];
+  recentOrders: OrderDTO[];
+}
+
+export interface ProductListResponse {
+  products: ProductDTO[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export type {
+  AuthUserDTO,
+  BannerDTO,
+  CategoryDTO,
+  ProductDTO,
+  PublicSitePayload,
+  SetupChecklistItem,
+  ShippingZoneDTO,
+  SiteConfigDTO,
+  PaymentAccountDTO,
+};
