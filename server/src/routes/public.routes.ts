@@ -3,15 +3,16 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import rateLimit from 'express-rate-limit';
 import {
+  cartValidateSchema,
+  convertYerToSar,
   createOrderPayloadSchema,
-  phoneSchema,
   trackOrderSchema,
   type SarRoundingMode,
 } from '@paradise/shared';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
-import { optionalAuth, requireAuth } from '../middleware/auth.js';
+import { requireActiveUser, requireAuth } from '../middleware/auth.js';
 import { MAX_RECEIPT_BYTES, receiptUpload } from '../middleware/upload.js';
 import { createOrderWithReceipt, reuploadOrderReceipt } from '../services/order.service.js';
 import { getOrCreateSiteSettings } from '../services/site.service.js';
@@ -260,9 +261,95 @@ publicRouter.get(
 );
 
 publicRouter.post(
+  '/cart/validate',
+  asyncHandler(async (req, res) => {
+    const input = cartValidateSchema.parse(req.body);
+    const settings = await getOrCreateSiteSettings();
+    const exchangeRate = Number(settings.exchangeRateYerPerSar);
+    const roundingMode = settings.sarRoundingMode as SarRoundingMode;
+
+    const productIds = Array.from(new Set(input.items.map((i) => i.productId)));
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds } },
+      include: {
+        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1 },
+        variants: true,
+      },
+    });
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    const validated = input.items.map((item) => {
+      const product = productMap.get(item.productId);
+      if (!product || !product.isActive) {
+        return {
+          productId: item.productId,
+          variantId: item.variantId ?? null,
+          isAvailable: false,
+          unitPriceYer: 0,
+          unitPriceSar: 0,
+          maxStock: 0,
+          reason: 'PRODUCT_UNAVAILABLE',
+        };
+      }
+
+      if (product.hasVariants) {
+        const variant = item.variantId
+          ? product.variants.find((v) => v.id === item.variantId && v.isActive)
+          : undefined;
+        if (!variant) {
+          return {
+            productId: product.id,
+            variantId: item.variantId ?? null,
+            slug: product.slug,
+            nameAr: product.nameAr,
+            imageUrl: product.images[0]?.url ?? null,
+            isAvailable: false,
+            unitPriceYer: product.priceYer,
+            unitPriceSar: convertYerToSar(product.priceYer, exchangeRate, roundingMode),
+            maxStock: 0,
+            reason: 'VARIANT_UNAVAILABLE',
+          };
+        }
+        const unitPriceYer = variant.priceYer ?? product.priceYer;
+        return {
+          productId: product.id,
+          variantId: variant.id,
+          slug: product.slug,
+          nameAr: product.nameAr,
+          variantLabelAr: variant.labelAr,
+          imageUrl: product.images[0]?.url ?? null,
+          isAvailable: variant.stock > 0,
+          unitPriceYer,
+          unitPriceSar: convertYerToSar(unitPriceYer, exchangeRate, roundingMode),
+          maxStock: variant.stock,
+          reason: variant.stock > 0 ? null : 'OUT_OF_STOCK',
+        };
+      }
+
+      return {
+        productId: product.id,
+        variantId: null,
+        slug: product.slug,
+        nameAr: product.nameAr,
+        variantLabelAr: null,
+        imageUrl: product.images[0]?.url ?? null,
+        isAvailable: product.stock > 0,
+        unitPriceYer: product.priceYer,
+        unitPriceSar: convertYerToSar(product.priceYer, exchangeRate, roundingMode),
+        maxStock: product.stock,
+        reason: product.stock > 0 ? null : 'OUT_OF_STOCK',
+      };
+    });
+
+    res.json({ items: validated });
+  })
+);
+
+publicRouter.post(
   '/orders',
   orderLimiter,
-  optionalAuth,
+  requireAuth,
+  requireActiveUser,
   receiptUpload.single('receipt'),
   asyncHandler(async (req, res) => {
     const validatedFile = assertValidImageFile(req.file, MAX_RECEIPT_BYTES, 'صورة إيصال التحويل');
@@ -277,8 +364,8 @@ publicRouter.post(
     }
 
     const payload = createOrderPayloadSchema.parse({
-      customerName: req.body.customerName,
-      customerPhone: req.body.customerPhone,
+      customerName: req.body.customerName || req.user!.name,
+      customerPhone: req.body.customerPhone || req.user!.phone,
       shippingZoneId: req.body.shippingZoneId,
       addressDetails: req.body.addressDetails,
       customerNotes: req.body.customerNotes ?? '',
@@ -290,7 +377,7 @@ publicRouter.post(
 
     const order = await createOrderWithReceipt({
       payload,
-      userId: req.user?.id ?? null,
+      userId: req.user!.id,
       receiptBuffer: validatedFile.buffer,
       receiptFormat: validatedFile.format,
     });
@@ -304,13 +391,18 @@ publicRouter.post(
 publicRouter.post(
   '/orders/track',
   trackLimiter,
+  requireAuth,
+  requireActiveUser,
   asyncHandler(async (req, res) => {
     const input = trackOrderSchema.parse(req.body);
+    const isAdmin = req.user!.role === 'ADMIN';
     const order = await prisma.order.findFirst({
-      where: {
-        orderNumber: input.orderNumber,
-        customerPhone: input.customerPhone,
-      },
+      where: isAdmin
+        ? { orderNumber: input.orderNumber }
+        : {
+            orderNumber: input.orderNumber,
+            userId: req.user!.id,
+          },
       include: {
         items: true,
         receipts: true,
@@ -319,7 +411,7 @@ publicRouter.post(
     });
 
     if (!order) {
-      throw new AppError(404, 'لم يتم العثور على طلب مطابق لرقم الطلب ورقم الهاتف', 'ORDER_NOT_FOUND');
+      throw new AppError(404, 'لم يتم العثور على طلب مطابق ضمن حسابك', 'ORDER_NOT_FOUND');
     }
 
     res.json({
@@ -331,15 +423,16 @@ publicRouter.post(
 publicRouter.post(
   '/orders/:orderNumber/receipt',
   orderLimiter,
-  optionalAuth,
+  requireAuth,
+  requireActiveUser,
   receiptUpload.single('receipt'),
   asyncHandler(async (req, res) => {
     const validatedFile = assertValidImageFile(req.file, MAX_RECEIPT_BYTES, 'صورة الإيصال الجديد');
-    const normalizedPhone = phoneSchema.parse(req.body.customerPhone);
 
     const order = await reuploadOrderReceipt({
       orderNumber: req.params.orderNumber,
-      normalizedPhone,
+      userId: req.user!.id,
+      isAdmin: req.user!.role === 'ADMIN',
       senderName: typeof req.body.senderName === 'string' ? req.body.senderName.trim().slice(0, 120) : '',
       transferReference:
         typeof req.body.transferReference === 'string'
@@ -347,7 +440,6 @@ publicRouter.post(
           : '',
       receiptBuffer: validatedFile.buffer,
       receiptFormat: validatedFile.format,
-      userId: req.user?.id ?? null,
     });
 
     res.json({
@@ -362,7 +454,7 @@ publicRouter.get(
   asyncHandler(async (req, res) => {
     const orders = await prisma.order.findMany({
       where: {
-        OR: [{ userId: req.user!.id }, { customerPhone: req.user!.phone }],
+        userId: req.user!.id,
       },
       include: {
         items: true,

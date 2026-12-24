@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   UploadCloud,
   Copy,
@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   ArrowLeft,
   ImageIcon,
+  Lock,
+  AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useSiteConfig } from '../../context/SiteConfigContext';
@@ -19,8 +21,9 @@ import { ApiError, apiFetch, type OrderDTO } from '../../lib/api';
 
 export function CheckoutPage() {
   const { settings, shippingZones, paymentAccounts, fmtYer, fmtSar, toSar } = useSiteConfig();
-  const { user } = useAuth();
-  const { items, getSubtotalYer, clearCart } = useCartStore();
+  const { user, isLoading: authLoading, isActiveUser, isPendingApproval } = useAuth();
+  const { items, getSubtotalYer, clearCart, syncWithServer } = useCartStore();
+  const navigate = useNavigate();
 
   const [customerName, setCustomerName] = useState(user?.name ?? '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone ?? '');
@@ -43,6 +46,19 @@ export function CheckoutPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  // Sync cart prices and stock from the server on mount
+  useEffect(() => {
+    if (items.length === 0) return;
+    void syncWithServer().then((res) => {
+      if (res.removedCount > 0) {
+        toast.warning(`تمت إزالة ${res.removedCount} منتج غير متوفر حالياً من السلة`);
+      } else if (res.adjustedCount > 0 || res.priceChangedCount > 0) {
+        toast.info('تم تحديث الأسعار أو الكميات المتاحة في سلتك وفق آخر بيانات المخزون');
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!shippingZoneId && shippingZones.length > 0) setShippingZoneId(shippingZones[0].id);
@@ -93,6 +109,14 @@ export function CheckoutPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      navigate('/auth?redirect=/checkout');
+      return;
+    }
+    if (!isActiveUser) {
+      navigate('/activate-account?redirect=/checkout');
+      return;
+    }
     if (items.length === 0) {
       toast.error('سلتك فارغة');
       return;
@@ -134,6 +158,11 @@ export function CheckoutPage() {
       setCreatedOrder(res.order);
       toast.success('تم إرسال طلبك بنجاح وهو الآن قيد مراجعة الدفع');
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'ACCOUNT_PENDING_APPROVAL') {
+        toast.error(err.message);
+        navigate('/activate-account?redirect=/checkout');
+        return;
+      }
       toast.error(err instanceof ApiError ? err.message : 'تعذر إرسال الطلب، تحقق من البيانات');
     } finally {
       setSubmitting(false);
@@ -168,7 +197,7 @@ export function CheckoutPage() {
             <div className="flex items-center justify-between">
               <span className="text-ink-soft">المقابل بالسعودي (مثبّت)</span>
               <span className="font-bold text-olive tabular-nums">
-                {fmtSar(createdOrder.totalSarSnapshot)}
+                {fmtSar(createdOrder.totalSarSnapshot, createdOrder.sarRoundingModeSnapshot)}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs text-ink-soft border-t border-olive/10 pt-2">
@@ -179,7 +208,7 @@ export function CheckoutPage() {
 
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Link
-              to={`/track-order?order=${encodeURIComponent(createdOrder.orderNumber)}&phone=${encodeURIComponent(createdOrder.customerPhone)}`}
+              to={`/track-order?order=${encodeURIComponent(createdOrder.orderNumber)}`}
               className="inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm btn-sun"
             >
               تتبع حالة الطلب
@@ -189,6 +218,69 @@ export function CheckoutPage() {
               مواصلة التسوق
             </Link>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (authLoading) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12">
+        <div className="h-72 animate-pulse rounded-[2rem] bg-sand-light" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16">
+        <div className="surface-plinth rounded-[2rem] p-8 text-center space-y-5">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-olive text-sun shadow-card">
+            <Lock className="h-8 w-8" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-2xl font-bold text-olive-deep">سجّل الدخول لإتمام طلبك</h1>
+            <p className="text-sm text-ink-soft leading-relaxed">
+              لضمان أمان طلباتك وموثوقيتها، يتطلب إتمام الطلب وجود حساب مسجّل ومفعّل. سلتك محفوظة كما هي ولن تفقد أي منتج.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <Link to="/auth?redirect=/checkout" className="rounded-xl px-6 py-3 text-sm btn-sun">
+              تسجيل الدخول
+            </Link>
+            <Link
+              to="/auth?mode=register&redirect=/checkout"
+              className="rounded-xl px-6 py-3 text-sm btn-outline-olive"
+            >
+              إنشاء حساب جديد
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isPendingApproval) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16">
+        <div className="surface-plinth rounded-[2rem] p-8 text-center space-y-5">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-200 text-amber-950 shadow-card">
+            <AlertTriangle className="h-8 w-8" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-2xl font-bold text-olive-deep">حسابك بانتظار التفعيل</h1>
+            <p className="text-sm text-ink-soft leading-relaxed">
+              قبل إتمام الطلب، فعّل حسابك خلال لحظات عبر <strong>بوت تيليجرام التلقائي</strong> أو{' '}
+              <strong>كود واتساب المتجر</strong>. سلتك محفوظة بالكامل.
+            </p>
+          </div>
+          <Link
+            to="/activate-account?redirect=/checkout"
+            className="inline-flex items-center gap-2 rounded-xl px-7 py-3 text-sm btn-sun"
+          >
+            الانتقال لتفعيل الحساب
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
         </div>
       </div>
     );
@@ -211,7 +303,7 @@ export function CheckoutPage() {
       <div className="mb-6">
         <h1 className="text-2xl sm:text-3xl font-bold text-olive-deep">إتمام الطلب</h1>
         <p className="text-sm text-ink-soft mt-1">
-          يمكنك الشراء كزائر مباشرة دون الحاجة لإنشاء حساب، ثم تتبع طلبك برقم الطلب ورقم الهاتف.
+          سيتم ربط هذا الطلب مباشرةً بحسابك الموثّق ({user.name}).
         </p>
       </div>
 
@@ -235,7 +327,7 @@ export function CheckoutPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-olive-deep">رقم الهاتف (يمني / سعودي / دولي) *</label>
+                <label className="block text-xs font-bold text-olive-deep">رقم الهاتف للتواصل عند التوصيل *</label>
                 <input
                   required
                   dir="ltr"
@@ -458,13 +550,17 @@ export function CheckoutPage() {
                 <span>الإجمالي بالريال اليمني</span>
                 <span className="text-xl tabular-nums">{fmtYer(totalYer)}</span>
               </div>
-              <div className="flex items-center justify-between rounded-xl bg-olive text-sand-white px-4 py-3">
-                <span className="text-xs font-semibold">المقابل بالريال السعودي</span>
-                <span className="text-lg font-bold text-sun tabular-nums">{fmtSar(totalSar)}</span>
-              </div>
-              <p className="text-[11px] text-ink-soft text-center tabular-nums">
-                محتسب بسعر صرف 1 {settings.secondaryCurrencyLabel} = {settings.exchangeRateYerPerSar} {settings.primaryCurrencyLabel} (يُثبّت لحظة إرسال الطلب)
-              </p>
+              {(settings.showSarEquivalent || selectedPayment?.currency === 'SAR') && (
+                <>
+                  <div className="flex items-center justify-between rounded-xl bg-olive text-sand-white px-4 py-3">
+                    <span className="text-xs font-semibold">المقابل بالريال السعودي</span>
+                    <span className="text-lg font-bold text-sun tabular-nums">{fmtSar(totalSar)}</span>
+                  </div>
+                  <p className="text-[11px] text-ink-soft text-center tabular-nums">
+                    محتسب بسعر صرف 1 {settings.secondaryCurrencyLabel} = {settings.exchangeRateYerPerSar} {settings.primaryCurrencyLabel} (يُثبّت لحظة إرسال الطلب)
+                  </p>
+                </>
+              )}
             </div>
 
             {selectedPayment && (

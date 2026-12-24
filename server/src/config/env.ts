@@ -29,6 +29,10 @@ const envSchema = z.object({
   ADMIN_SEED_NAME: z.string().default('مدير متجر بارادايس'),
   ADMIN_SEED_PHONE: z.string().default('+967770000000'),
   ADMIN_SEED_PASSWORD: z.string().default('ChangeMe123!'),
+  TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
+  TELEGRAM_BOT_USERNAME: z.string().optional().default(''),
+  TELEGRAM_MODE: z.enum(['disabled', 'polling', 'webhook']).default('disabled'),
+  TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -50,10 +54,17 @@ if (envData.NODE_ENV === 'production') {
   if (envData.COOKIE_SAMESITE === 'none' && !envData.COOKIE_SECURE) {
     throw new Error('COOKIE_SAMESITE=none requires COOKIE_SECURE=true.');
   }
+  if (envData.TELEGRAM_MODE === 'webhook' && !envData.TELEGRAM_WEBHOOK_SECRET) {
+    throw new Error('TELEGRAM_MODE=webhook requires TELEGRAM_WEBHOOK_SECRET in production.');
+  }
 }
+
+const cleanTelegramBotUsername = envData.TELEGRAM_BOT_USERNAME.trim().replace(/^@+/, '');
 
 export const env = {
   ...envData,
+  TELEGRAM_BOT_USERNAME: cleanTelegramBotUsername,
+  isTelegramConfigured: Boolean(envData.TELEGRAM_BOT_TOKEN.trim() && envData.TELEGRAM_MODE !== 'disabled'),
   allowedOrigins: envData.CLIENT_ORIGIN.split(',')
     .map((o) => o.trim())
     .filter(Boolean),

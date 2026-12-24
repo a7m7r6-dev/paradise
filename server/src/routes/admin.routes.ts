@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  adminUpdateUserStatusSchema,
   bannerSchema,
   categorySchema,
   convertYerToSar,
+  currencyPreviewQuerySchema,
   ORDER_STATUSES,
   ORDER_STATUS_LABELS,
   paymentAccountSchema,
@@ -118,11 +120,13 @@ adminRouter.get(
       revenueSar,
     });
 
-    const lowStockProducts = activeProducts
+    const allLowStockProducts = activeProducts
       .map((p) => mapProduct(p, exchangeRate, roundingMode))
       .filter((p) => p.totalAvailableStock <= p.lowStockThreshold)
-      .sort((a, b) => a.totalAvailableStock - b.totalAvailableStock)
-      .slice(0, 8);
+      .sort((a, b) => a.totalAvailableStock - b.totalAvailableStock);
+
+    const lowStockCount = allLowStockProducts.length;
+    const lowStockProducts = allLowStockProducts.slice(0, 8);
 
     const completedSetupCount = setupChecklist.filter((c) => c.done).length;
 
@@ -135,7 +139,7 @@ adminRouter.get(
         confirmedOrdersCount,
         revenueYer,
         revenueSar,
-        lowStockCount: lowStockProducts.length,
+        lowStockCount,
         activeProductsCount: activeProducts.length,
         ...analytics.stats,
       },
@@ -155,13 +159,83 @@ adminRouter.get(
   })
 );
 
-// ==================== Customers Directory ====================
+// ==================== Customers Directory & Account Approval ====================
 adminRouter.get(
   '/customers',
   asyncHandler(async (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search : '';
     const customers = await getAdminCustomers(search);
     res.json({ customers });
+  })
+);
+
+adminRouter.patch(
+  '/customers/:id/status',
+  asyncHandler(async (req, res) => {
+    const input = adminUpdateUserStatusSchema.parse(req.body);
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target) {
+      throw new AppError(404, 'حساب العميل غير موجود', 'NOT_FOUND');
+    }
+    if (target.role === 'ADMIN') {
+      throw new AppError(400, 'لا يمكن تعديل حالة حساب المدير من هنا', 'CANNOT_MODIFY_ADMIN');
+    }
+
+    const updateData =
+      input.status === 'ACTIVE'
+        ? {
+            status: 'ACTIVE' as const,
+            verificationMethod: input.verificationMethod ?? ('ADMIN' as const),
+            verifiedAt: new Date(),
+            pairingCipherHash: null,
+            pairingCipherExpiresAt: null,
+            activationCodeHash: null,
+            activationCodeExpiresAt: null,
+            activationAttempts: 0,
+            pendingTelegramUserId: null,
+            pendingTelegramChatId: null,
+          }
+        : input.status === 'SUSPENDED'
+          ? {
+              status: 'SUSPENDED' as const,
+              pairingCipherHash: null,
+              pairingCipherExpiresAt: null,
+              activationCodeHash: null,
+              activationCodeExpiresAt: null,
+              pendingTelegramUserId: null,
+              pendingTelegramChatId: null,
+            }
+          : {
+              status: 'PENDING_APPROVAL' as const,
+              verificationMethod: 'NONE' as const,
+              verifiedAt: null,
+            };
+
+    const updated = await prisma.user.update({
+      where: { id: target.id },
+      data: updateData,
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        status: true,
+        verificationMethod: true,
+        verifiedAt: true,
+        telegramUserId: true,
+        telegramUsername: true,
+        whatsappVerificationCode: true,
+        createdAt: true,
+      },
+    });
+
+    res.json({
+      customer: {
+        ...updated,
+        verifiedAt: updated.verifiedAt ? updated.verifiedAt.toISOString() : null,
+        telegramLinked: Boolean(updated.telegramUserId),
+        createdAt: updated.createdAt.toISOString(),
+      },
+    });
   })
 );
 
@@ -217,7 +291,7 @@ adminRouter.put(
         heroTitleAr: input.heroTitleAr,
         heroSubtitleAr: input.heroSubtitleAr,
         heroCtaTextAr: input.heroCtaTextAr,
-        heroCtaLink: input.heroCtaLink || '/products',
+        heroCtaLink: input.heroCtaLink || null,
       },
     });
 
@@ -806,9 +880,11 @@ adminRouter.put(
   })
 );
 
+const MAX_IMAGES_PER_PRODUCT = 8;
+
 adminRouter.post(
   '/products/:id/images',
-  imageUpload.array('images', 8),
+  imageUpload.array('images', MAX_IMAGES_PER_PRODUCT),
   asyncHandler(async (req, res) => {
     const product = await prisma.product.findUnique({
       where: { id: req.params.id },
@@ -821,39 +897,78 @@ adminRouter.post(
       throw new AppError(400, 'يرجى اختيار صورة واحدة على الأقل', 'FILES_REQUIRED');
     }
 
-    const hasPrimaryAlready = product.images.some((i) => i.isPrimary);
-    const createdImages = [];
-
-    for (let idx = 0; idx < files.length; idx++) {
-      const validated = assertValidImageFile(files[idx], MAX_IMAGE_BYTES, 'صورة المنتج');
-      const uploaded = await uploadPublicImage(validated.buffer, validated.format, 'products');
-      const img = await prisma.productImage.create({
-        data: {
-          productId: product.id,
-          url: uploaded.url,
-          publicId: uploaded.publicId,
-          altAr: product.nameAr,
-          isPrimary: !hasPrimaryAlready && idx === 0,
-          sortOrder: product.images.length + idx,
-        },
-      });
-      createdImages.push(img);
+    const remainingSlots = MAX_IMAGES_PER_PRODUCT - product.images.length;
+    if (remainingSlots <= 0) {
+      throw new AppError(
+        400,
+        `وصل هذا المنتج للحد الأقصى (${MAX_IMAGES_PER_PRODUCT} صور). احذف صورة قديمة قبل إضافة صور جديدة.`,
+        'MAX_IMAGES_REACHED'
+      );
+    }
+    if (files.length > remainingSlots) {
+      throw new AppError(
+        400,
+        `يمكنك إضافة ${remainingSlots} صور فقط لهذا المنتج (الحد الأقصى الإجمالي ${MAX_IMAGES_PER_PRODUCT} صور).`,
+        'MAX_IMAGES_EXCEEDED'
+      );
     }
 
-    res.status(201).json({ images: createdImages });
+    // Validate all files up-front before uploading any of them to storage
+    const validatedFiles = files.map((file) =>
+      assertValidImageFile(file, MAX_IMAGE_BYTES, 'صورة المنتج')
+    );
+
+    const hasPrimaryAlready = product.images.some((i) => i.isPrimary);
+    const maxSortOrder =
+      product.images.length > 0 ? Math.max(...product.images.map((i) => i.sortOrder)) : -1;
+
+    const uploadedAssets: Array<{ url: string; publicId: string }> = [];
+    try {
+      for (const validated of validatedFiles) {
+        const uploaded = await uploadPublicImage(validated.buffer, validated.format, 'products');
+        uploadedAssets.push({ url: uploaded.url, publicId: uploaded.publicId });
+      }
+
+      const createdImages = await prisma.$transaction(
+        uploadedAssets.map((uploaded, idx) =>
+          prisma.productImage.create({
+            data: {
+              productId: product.id,
+              url: uploaded.url,
+              publicId: uploaded.publicId,
+              altAr: product.nameAr,
+              isPrimary: !hasPrimaryAlready && idx === 0,
+              sortOrder: maxSortOrder + 1 + idx,
+            },
+          })
+        )
+      );
+
+      res.status(201).json({ images: createdImages });
+    } catch (err) {
+      for (const asset of uploadedAssets) {
+        await deleteStoredAsset(asset.publicId, 'upload');
+      }
+      throw err;
+    }
   })
 );
 
 adminRouter.patch(
   '/products/:id/images/:imageId/primary',
   asyncHandler(async (req, res) => {
+    const img = await prisma.productImage.findFirst({
+      where: { id: req.params.imageId, productId: req.params.id },
+    });
+    if (!img) throw new AppError(404, 'الصورة غير موجودة ضمن هذا المنتج', 'NOT_FOUND');
+
     await prisma.$transaction([
       prisma.productImage.updateMany({
         where: { productId: req.params.id },
         data: { isPrimary: false },
       }),
       prisma.productImage.update({
-        where: { id: req.params.imageId },
+        where: { id: img.id },
         data: { isPrimary: true },
       }),
     ]);
@@ -1072,11 +1187,19 @@ adminRouter.delete(
 adminRouter.get(
   '/orders',
   asyncHandler(async (req, res) => {
-    const status = typeof req.query.status === 'string' && req.query.status !== 'ALL' ? req.query.status : undefined;
+    const rawStatus =
+      typeof req.query.status === 'string' && req.query.status.trim() !== ''
+        ? req.query.status.trim()
+        : 'ALL';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
     const where: Record<string, unknown> = {};
-    if (status) where.status = status;
+    if (rawStatus !== 'ALL') {
+      if (!(ORDER_STATUSES as readonly string[]).includes(rawStatus)) {
+        throw new AppError(400, 'حالة الطلب غير صالحة', 'INVALID_ORDER_STATUS');
+      }
+      where.status = rawStatus;
+    }
     if (search) {
       where.OR = [
         { orderNumber: { contains: search, mode: 'insensitive' } },
@@ -1085,14 +1208,36 @@ adminRouter.get(
       ];
     }
 
-    const orders = await prisma.order.findMany({
-      where,
-      include: { items: true, receipts: true, statusHistory: true },
-      orderBy: { createdAt: 'desc' },
-    });
+    const [orders, statusGroups] = await Promise.all([
+      prisma.order.findMany({
+        where,
+        include: { items: true, receipts: true, statusHistory: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.order.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+      }),
+    ]);
+
+    const byStatus: Record<OrderStatus, number> = {
+      PENDING_PAYMENT_REVIEW: 0,
+      RECEIPT_REJECTED_RETRY: 0,
+      CONFIRMED: 0,
+      PREPARING: 0,
+      SHIPPED: 0,
+      DELIVERED: 0,
+      CANCELLED: 0,
+    };
+    let total = 0;
+    for (const g of statusGroups) {
+      byStatus[g.status] = g._count._all;
+      total += g._count._all;
+    }
 
     res.json({
       orders: orders.map((o) => mapOrder(o, { includeSignedReceipts: false })),
+      statusCounts: { total, byStatus },
     });
   })
 );
@@ -1224,9 +1369,7 @@ adminRouter.patch(
 adminRouter.get(
   '/currency-preview',
   asyncHandler(async (req, res) => {
-    const amountYer = Number(req.query.amountYer) || 0;
-    const rate = Number(req.query.rate) || 140;
-    const mode = (req.query.mode as SarRoundingMode) || 'CEIL_INT';
+    const { amountYer, rate, mode } = currencyPreviewQuerySchema.parse(req.query);
     res.json({
       amountYer,
       rate,

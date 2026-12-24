@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { OrderStatus, Prisma } from '@prisma/client';
+import { Prisma, type OrderStatus } from '@prisma/client';
 import {
   canTransitionOrderStatus,
   convertYerToSar,
@@ -18,7 +18,7 @@ function generateOrderNumber(): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
-  const rand = crypto.randomBytes(2).toString('hex').toUpperCase();
+  const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
   return `PRD-${y}${m}${d}-${rand}`;
 }
 
@@ -55,7 +55,7 @@ async function restoreOrderStockTx(
 
 export interface CreateOrderParams {
   payload: CreateOrderPayload;
-  userId: string | null;
+  userId: string;
   receiptBuffer: Buffer;
   receiptFormat: DetectedImageFormat;
 }
@@ -70,6 +70,9 @@ export async function createOrderWithReceipt(params: CreateOrderParams) {
     const existing = consolidated.get(key);
     if (existing) {
       existing.quantity += rawItem.quantity;
+      if (existing.quantity > 99) {
+        throw new AppError(400, 'الحد الأقصى للكمية من نفس المنتج في الطلب الواحد هو 99 قطعة', 'MAX_ITEM_QUANTITY');
+      }
     } else {
       consolidated.set(key, {
         productId: rawItem.productId,
@@ -232,57 +235,71 @@ export async function createOrderWithReceipt(params: CreateOrderParams) {
       const shippingFeeSarSnapshot = convertYerToSar(shippingFeeYer, exchangeRate, roundingMode);
       const totalSarSnapshot = convertYerToSar(totalYer, exchangeRate, roundingMode);
 
-      const orderNumber = generateOrderNumber();
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const orderNumber = generateOrderNumber();
+        try {
+          return await tx.order.create({
+            data: {
+              orderNumber,
+              userId,
+              status: 'PENDING_PAYMENT_REVIEW',
+              customerName: payload.customerName,
+              customerPhone: payload.customerPhone,
+              shippingZoneId: shippingZone.id,
+              cityNameSnapshot: shippingZone.nameAr,
+              addressDetails: payload.addressDetails,
+              customerNotes: payload.customerNotes,
+              subtotalYer,
+              shippingFeeYer,
+              totalYer,
+              exchangeRateSnapshot: exchangeRate,
+              sarRoundingModeSnapshot: roundingMode,
+              subtotalSarSnapshot,
+              shippingFeeSarSnapshot,
+              totalSarSnapshot,
+              paymentAccountId: paymentAccount.id,
+              paymentMethodNameSnapshot: paymentAccount.nameAr,
+              paymentAccountSnapshot: paymentAccount.accountNumber,
+              paymentCurrencySnapshot: paymentAccount.currency,
+              items: { create: orderItemsData },
+              receipts: {
+                create: {
+                  storageProvider: uploadedReceipt!.provider,
+                  publicId: uploadedReceipt!.publicId,
+                  format: uploadedReceipt!.format,
+                  status: 'PENDING',
+                  senderName: payload.senderName,
+                  transferReference: payload.transferReference,
+                },
+              },
+              statusHistory: {
+                create: {
+                  fromStatus: null,
+                  toStatus: 'PENDING_PAYMENT_REVIEW',
+                  note: 'تم إنشاء الطلب وحجز المخزون بانتظار مراجعة إيصال الدفع',
+                  changedById: userId,
+                },
+              },
+            },
+            include: {
+              items: true,
+              receipts: true,
+              statusHistory: true,
+            },
+          });
+        } catch (err) {
+          if (
+            err instanceof Prisma.PrismaClientKnownRequestError &&
+            err.code === 'P2002' &&
+            attempt < 2
+          ) {
+            continue;
+          }
+          throw err;
+        }
+      }
 
-      return tx.order.create({
-        data: {
-          orderNumber,
-          userId: userId ?? undefined,
-          status: 'PENDING_PAYMENT_REVIEW',
-          customerName: payload.customerName,
-          customerPhone: payload.customerPhone,
-          shippingZoneId: shippingZone.id,
-          cityNameSnapshot: shippingZone.nameAr,
-          addressDetails: payload.addressDetails,
-          customerNotes: payload.customerNotes,
-          subtotalYer,
-          shippingFeeYer,
-          totalYer,
-          exchangeRateSnapshot: exchangeRate,
-          sarRoundingModeSnapshot: roundingMode,
-          subtotalSarSnapshot,
-          shippingFeeSarSnapshot,
-          totalSarSnapshot,
-          paymentAccountId: paymentAccount.id,
-          paymentMethodNameSnapshot: paymentAccount.nameAr,
-          paymentAccountSnapshot: paymentAccount.accountNumber,
-          paymentCurrencySnapshot: paymentAccount.currency,
-          items: { create: orderItemsData },
-          receipts: {
-            create: {
-              storageProvider: uploadedReceipt!.provider,
-              publicId: uploadedReceipt!.publicId,
-              format: uploadedReceipt!.format,
-              status: 'PENDING',
-              senderName: payload.senderName,
-              transferReference: payload.transferReference,
-            },
-          },
-          statusHistory: {
-            create: {
-              fromStatus: null,
-              toStatus: 'PENDING_PAYMENT_REVIEW',
-              note: 'تم إنشاء الطلب وحجز المخزون بانتظار مراجعة إيصال الدفع',
-              changedById: userId ?? undefined,
-            },
-          },
-        },
-        include: {
-          items: true,
-          receipts: true,
-          statusHistory: true,
-        },
-      });
+      throw new AppError(500, 'تعذر توليد رقم طلب فريد، حاول مرة أخرى', 'ORDER_NUMBER_CONFLICT');
     });
 
     return createdOrder;
@@ -297,22 +314,24 @@ export async function createOrderWithReceipt(params: CreateOrderParams) {
 
 export async function reuploadOrderReceipt(params: {
   orderNumber: string;
-  normalizedPhone: string;
+  userId: string;
+  isAdmin?: boolean;
   senderName: string;
   transferReference: string;
   receiptBuffer: Buffer;
   receiptFormat: DetectedImageFormat;
-  userId: string | null;
 }) {
   const existing = await prisma.order.findFirst({
-    where: {
-      orderNumber: params.orderNumber.toUpperCase(),
-      customerPhone: params.normalizedPhone,
-    },
+    where: params.isAdmin
+      ? { orderNumber: params.orderNumber.toUpperCase() }
+      : {
+          orderNumber: params.orderNumber.toUpperCase(),
+          userId: params.userId,
+        },
   });
 
   if (!existing) {
-    throw new AppError(404, 'لم يتم العثور على طلب مطابق لرقم الطلب ورقم الهاتف', 'ORDER_NOT_FOUND');
+    throw new AppError(404, 'لم يتم العثور على طلب مطابق ضمن حسابك', 'ORDER_NOT_FOUND');
   }
 
   if (existing.status !== 'RECEIPT_REJECTED_RETRY') {
@@ -353,7 +372,7 @@ export async function reuploadOrderReceipt(params: {
           fromStatus: 'RECEIPT_REJECTED_RETRY',
           toStatus: 'PENDING_PAYMENT_REVIEW',
           note: 'قام العميل بإعادة رفع إيصال تحويل جديد',
-          changedById: params.userId ?? undefined,
+          changedById: params.userId,
         },
       });
 
@@ -394,6 +413,24 @@ export async function reviewOrderReceipt(
     }
 
     const now = new Date();
+    const targetOrderStatus: OrderStatus =
+      input.decision === 'APPROVE'
+        ? 'CONFIRMED'
+        : input.decision === 'REJECT_RETRY'
+          ? 'RECEIPT_REJECTED_RETRY'
+          : 'CANCELLED';
+
+    // Atomic CAS guard prevents concurrent admins from double-reviewing the same order.
+    const cas = await tx.order.updateMany({
+      where: { id: order.id, status: 'PENDING_PAYMENT_REVIEW' },
+      data: {
+        status: targetOrderStatus,
+        adminNotes: input.adminNote || order.adminNotes,
+      },
+    });
+    if (cas.count === 0) {
+      throw new AppError(409, 'تمت مراجعة هذا الطلب بالفعل بواسطة جلسة أخرى', 'ORDER_STATE_CONFLICT');
+    }
 
     if (input.decision === 'APPROVE') {
       await tx.paymentReceipt.update({
@@ -403,14 +440,6 @@ export async function reviewOrderReceipt(
           rejectionReason: '',
           reviewedAt: now,
           reviewedById: adminUserId,
-        },
-      });
-
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: 'CONFIRMED',
-          adminNotes: input.adminNote || order.adminNotes,
         },
       });
 
@@ -434,14 +463,6 @@ export async function reviewOrderReceipt(
         },
       });
 
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: 'RECEIPT_REJECTED_RETRY',
-          adminNotes: input.adminNote || order.adminNotes,
-        },
-      });
-
       await tx.orderStatusHistory.create({
         data: {
           orderId: order.id,
@@ -452,7 +473,6 @@ export async function reviewOrderReceipt(
         },
       });
     } else {
-      // REJECT_FINAL -> cancel order and restore stock exactly once
       await tx.paymentReceipt.update({
         where: { id: latestReceipt.id },
         data: {
@@ -464,14 +484,6 @@ export async function reviewOrderReceipt(
       });
 
       await restoreOrderStockTx(tx, order.id);
-
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: 'CANCELLED',
-          adminNotes: input.adminNote || order.adminNotes,
-        },
-      });
 
       await tx.orderStatusHistory.create({
         data: {
@@ -518,16 +530,20 @@ export async function updateOrderStatus(
       );
     }
 
+    // Atomic CAS guard prevents concurrent conflicting transitions.
+    const cas = await tx.order.updateMany({
+      where: { id: order.id, status: order.status },
+      data: { status: targetStatus },
+    });
+    if (cas.count === 0) {
+      throw new AppError(409, 'تغيرت حالة الطلب مؤخراً، يرجى تحديث الصفحة', 'ORDER_STATE_CONFLICT');
+    }
+
     let restockMessage = '';
     if (targetStatus === 'CANCELLED' && RESTOCK_ON_CANCEL_FROM.includes(order.status)) {
       const restored = await restoreOrderStockTx(tx, order.id);
       if (restored) restockMessage = ' (تمت إعادة المخزون)';
     }
-
-    await tx.order.update({
-      where: { id: order.id },
-      data: { status: targetStatus },
-    });
 
     await tx.orderStatusHistory.create({
       data: {

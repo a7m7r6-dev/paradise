@@ -1,51 +1,47 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Search, Eye, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { ORDER_STATUSES, ORDER_STATUS_LABELS, type OrderStatus } from '@paradise/shared';
-import { apiFetch, apiUrl, type OrderDTO } from '../../lib/api';
+import { apiFetch, apiUrl, type AdminOrdersResponse } from '../../lib/api';
 import { useSiteConfig } from '../../context/SiteConfigContext';
 import { OrderStatusBadge } from '../../components/common/OrderStatusBadge';
+
+const EMPTY_COUNTS: Record<OrderStatus, number> = {
+  PENDING_PAYMENT_REVIEW: 0,
+  RECEIPT_REJECTED_RETRY: 0,
+  CONFIRMED: 0,
+  PREPARING: 0,
+  SHIPPED: 0,
+  DELIVERED: 0,
+  CANCELLED: 0,
+};
 
 export function AdminOrdersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get('status') ?? 'ALL';
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [exporting, setExporting] = useState(false);
   const { fmtYer, fmtSar } = useSiteConfig();
 
-  const { data, isLoading } = useQuery<{ orders: OrderDTO[] }>({
-    queryKey: ['admin-orders', status, search],
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const { data, isLoading } = useQuery<AdminOrdersResponse>({
+    queryKey: ['admin-orders', status, debouncedSearch],
     queryFn: () =>
       apiFetch(
-        `/api/admin/orders?status=${encodeURIComponent(status)}&search=${encodeURIComponent(search.trim())}`
+        `/api/admin/orders?status=${encodeURIComponent(status)}&search=${encodeURIComponent(debouncedSearch)}`
       ),
   });
 
-  const { data: allOrdersData } = useQuery<{ orders: OrderDTO[] }>({
-    queryKey: ['admin-orders', 'ALL', ''],
-    queryFn: () => apiFetch('/api/admin/orders?status=ALL'),
-  });
-
-  const statusCounts = useMemo(() => {
-    const counts: Record<OrderStatus, number> = {
-      PENDING_PAYMENT_REVIEW: 0,
-      RECEIPT_REJECTED_RETRY: 0,
-      CONFIRMED: 0,
-      PREPARING: 0,
-      SHIPPED: 0,
-      DELIVERED: 0,
-      CANCELLED: 0,
-    };
-    const list = allOrdersData?.orders ?? [];
-    for (const o of list) {
-      if (o.status in counts) {
-        counts[o.status] += 1;
-      }
-    }
-    return { total: list.length, byStatus: counts };
-  }, [allOrdersData]);
+  const statusCounts = data?.statusCounts ?? { total: 0, byStatus: EMPTY_COUNTS };
 
   const setStatusFilter = (nextStatus: string) => {
     const next = new URLSearchParams(searchParams);
@@ -57,10 +53,8 @@ export function AdminOrdersPage() {
   const handleExportCsv = async () => {
     setExporting(true);
     try {
-      const res = await fetch(
-        apiUrl(`/api/admin/orders/export?status=${encodeURIComponent(status)}`),
-        { credentials: 'include' }
-      );
+      const exportUrl = `/api/admin/orders/export?status=${encodeURIComponent(status)}&search=${encodeURIComponent(debouncedSearch)}`;
+      const res = await fetch(apiUrl(exportUrl), { credentials: 'include' });
       if (!res.ok) {
         let message = 'تعذر تصدير ملف CSV';
         try {

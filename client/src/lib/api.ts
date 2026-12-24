@@ -1,4 +1,5 @@
 import type {
+  AccountStatus,
   AuthUserDTO,
   BannerDTO,
   CategoryDTO,
@@ -6,17 +7,25 @@ import type {
   ProductDTO,
   PublicSitePayload,
   ReceiptStatus,
+  SarRoundingMode,
   SetupChecklistItem,
   ShippingZoneDTO,
   SiteConfigDTO,
   PaymentAccountDTO,
+  TelegramPairingCipherDTO,
+  VerificationMethod,
 } from '@paradise/shared';
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
 
 export function apiUrl(path: string): string {
+  if (!path) return path;
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
-  return `${API_BASE}${path}`;
+  // Only prefix VITE_API_URL for backend /api routes so frontend assets like /seed/*.jpg stay on the frontend origin.
+  if (path === '/api' || path.startsWith('/api/')) {
+    return `${API_BASE}${path}`;
+  }
+  return path;
 }
 
 export class ApiError extends Error {
@@ -35,6 +44,9 @@ export class ApiError extends Error {
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const isFormData = init.body instanceof FormData;
   const headers = new Headers(init.headers);
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'ParadiseClient');
+  }
   if (!isFormData && !headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
   }
@@ -115,7 +127,7 @@ export interface OrderDTO {
   shippingFeeYer: number;
   totalYer: number;
   exchangeRateSnapshot: number;
-  sarRoundingModeSnapshot: string;
+  sarRoundingModeSnapshot: SarRoundingMode;
   subtotalSarSnapshot: number;
   shippingFeeSarSnapshot: number;
   totalSarSnapshot: number;
@@ -129,6 +141,14 @@ export interface OrderDTO {
   items: OrderItemDTO[];
   receipts: PaymentReceiptDTO[];
   statusHistory: OrderStatusHistoryDTO[];
+}
+
+export interface AdminOrdersResponse {
+  orders: OrderDTO[];
+  statusCounts: {
+    total: number;
+    byStatus: Record<OrderStatus, number>;
+  };
 }
 
 export interface DashboardSalesPointDTO {
@@ -175,6 +195,7 @@ export interface AdminDashboardDTO {
     customersCount: number;
     registeredCustomersCount?: number;
     guestBuyersCount?: number;
+    pendingUsersCount?: number;
     repeatCustomersCount: number;
     lowStockCount: number;
     activeProductsCount: number;
@@ -197,6 +218,12 @@ export interface AdminCustomerDTO {
   name: string;
   phone: string;
   isRegistered: boolean;
+  status: AccountStatus | null;
+  verificationMethod: VerificationMethod;
+  verifiedAt: string | null;
+  telegramLinked: boolean;
+  telegramUsername: string | null;
+  whatsappVerificationCode: string | null;
   ordersCount: number;
   totalSpentYer: number;
   totalSpentSar: number;
@@ -213,14 +240,32 @@ export interface ProductListResponse {
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
+export interface CartValidatedItemDTO {
+  productId: string;
+  variantId: string | null;
+  slug?: string;
+  nameAr?: string;
+  variantLabelAr?: string | null;
+  imageUrl?: string | null;
+  isAvailable: boolean;
+  unitPriceYer: number;
+  unitPriceSar: number;
+  maxStock: number;
+  reason: string | null;
+}
+
 export type {
+  AccountStatus,
   AuthUserDTO,
   BannerDTO,
   CategoryDTO,
   ProductDTO,
   PublicSitePayload,
+  SarRoundingMode,
   SetupChecklistItem,
   ShippingZoneDTO,
   SiteConfigDTO,
   PaymentAccountDTO,
+  TelegramPairingCipherDTO,
+  VerificationMethod,
 };

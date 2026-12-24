@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Search, SlidersHorizontal, X, Grid2x2, LayoutGrid } from 'lucide-react';
+import { toast } from 'sonner';
 import { apiFetch, type CategoryDTO, type ProductListResponse } from '../../lib/api';
 import { ProductCard3D } from '../../components/store/ProductCard3D';
 
@@ -43,6 +44,11 @@ export function CatalogPage() {
   useEffect(() => {
     setSearchDraft(urlSearch);
   }, [urlSearch]);
+
+  useEffect(() => {
+    setMinDraft(urlMin);
+    setMaxDraft(urlMax);
+  }, [urlMin, urlMax]);
 
   const updateParams = (updates: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams);
@@ -200,6 +206,12 @@ export function CatalogPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            const minVal = minDraft ? Number(minDraft) : null;
+            const maxVal = maxDraft ? Number(maxDraft) : null;
+            if (minVal !== null && maxVal !== null && minVal > maxVal) {
+              toast.warning('الحد الأدنى للسعر يجب أن يكون أقل من أو يساوي الحد الأعلى');
+              return;
+            }
             updateParams({ minPrice: minDraft || null, maxPrice: maxDraft || null });
           }}
           className="mt-3 flex flex-wrap items-center gap-2"

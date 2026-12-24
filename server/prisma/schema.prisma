@@ -12,6 +12,19 @@ enum UserRole {
   ADMIN
 }
 
+enum AccountStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  SUSPENDED
+}
+
+enum VerificationMethod {
+  NONE
+  TELEGRAM
+  WHATSAPP
+  ADMIN
+}
+
 enum SarRoundingMode {
   CEIL_INT
   NEAREST_HALF
@@ -47,16 +60,32 @@ enum ReceiptStatus {
 }
 
 model User {
-  id               String               @id @default(cuid())
-  name             String
-  phone            String               @unique
-  passwordHash     String
-  role             UserRole             @default(CUSTOMER)
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
-  orders           Order[]
-  reviewedReceipts PaymentReceipt[]     @relation("ReceiptReviewer")
-  statusChanges    OrderStatusHistory[] @relation("StatusActor")
+  id                       String               @id @default(cuid())
+  name                     String
+  phone                    String               @unique
+  passwordHash             String
+  role                     UserRole             @default(CUSTOMER)
+  status                   AccountStatus        @default(PENDING_APPROVAL)
+  verificationMethod       VerificationMethod   @default(NONE)
+  verifiedAt               DateTime?
+  whatsappVerificationCode String?              @unique
+  telegramUserId           String?              @unique
+  telegramUsername         String?
+  pendingTelegramUserId    String?
+  pendingTelegramChatId    String?
+  pairingCipherHash        String?
+  pairingCipherExpiresAt   DateTime?
+  activationCodeHash       String?
+  activationCodeExpiresAt  DateTime?
+  activationAttempts       Int                  @default(0)
+  createdAt                DateTime             @default(now())
+  updatedAt                DateTime             @updatedAt
+  orders                   Order[]
+  reviewedReceipts         PaymentReceipt[]     @relation("ReceiptReviewer")
+  statusChanges            OrderStatusHistory[] @relation("StatusActor")
+
+  @@index([status, createdAt])
+  @@index([pairingCipherHash])
 }
 
 model SiteSettings {

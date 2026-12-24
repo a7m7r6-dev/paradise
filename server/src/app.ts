@@ -7,6 +7,7 @@ import { authRouter } from './routes/auth.routes.js';
 import { publicRouter } from './routes/public.routes.js';
 import { adminRouter } from './routes/admin.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { csrfProtection } from './middleware/csrf.js';
 
 export function createApp() {
   const app = express();
@@ -33,6 +34,7 @@ export function createApp() {
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+  app.use(csrfProtection);
 
   app.use('/api/auth', authRouter);
   app.use('/api/admin', adminRouter);

@@ -20,6 +20,34 @@ function readInitialGridCols(): 2 | 4 {
   }
 }
 
+function isExternalHttpUrl(url?: string | null): boolean {
+  return Boolean(url && /^https?:\/\//i.test(url.trim()));
+}
+
+function SmartCtaLink({
+  href,
+  className,
+  children,
+}: {
+  href?: string | null;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const target = href?.trim() || '/products';
+  if (isExternalHttpUrl(target)) {
+    return (
+      <a href={target} target="_blank" rel="noopener noreferrer" className={className}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link to={target} className={className}>
+      {children}
+    </Link>
+  );
+}
+
 export function HomePage() {
   const { settings, fmtYer } = useSiteConfig();
   const [gridCols, setGridCols] = useState<2 | 4>(readInitialGridCols);
@@ -81,13 +109,13 @@ export function HomePage() {
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
-                <Link
-                  to={settings.heroCtaLink || '/products'}
+                <SmartCtaLink
+                  href={settings.heroCtaLink}
                   className="inline-flex items-center gap-2 rounded-2xl px-7 py-3.5 text-base btn-sun"
                 >
                   {settings.heroCtaTextAr || 'تصفح المنتجات'}
                   <ArrowLeft className="h-5 w-5" />
-                </Link>
+                </SmartCtaLink>
                 <Link
                   to="/track-order"
                   className="inline-flex items-center gap-2 rounded-2xl px-6 py-3.5 text-base btn-outline-olive"
@@ -197,13 +225,13 @@ export function HomePage() {
               {banners[0].subtitleAr && (
                 <p className="text-sm sm:text-base text-ink-soft leading-relaxed">{banners[0].subtitleAr}</p>
               )}
-              <Link
-                to={banners[0].ctaLink || '/products'}
+              <SmartCtaLink
+                href={banners[0].ctaLink}
                 className="inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm btn-sun"
               >
                 {banners[0].ctaTextAr || 'اكتشف الآن'}
                 <ArrowLeft className="h-4 w-4" />
-              </Link>
+              </SmartCtaLink>
             </div>
           </div>
         </section>
@@ -314,13 +342,13 @@ export function HomePage() {
               {banners[1].subtitleAr && (
                 <p className="text-sm sm:text-base text-sand-light/90 leading-relaxed">{banners[1].subtitleAr}</p>
               )}
-              <Link
-                to={banners[1].ctaLink || '/products'}
+              <SmartCtaLink
+                href={banners[1].ctaLink}
                 className="inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm btn-sun"
               >
                 {banners[1].ctaTextAr || 'اكتشف الآن'}
                 <ArrowLeft className="h-4 w-4" />
-              </Link>
+              </SmartCtaLink>
             </div>
           </div>
         </section>

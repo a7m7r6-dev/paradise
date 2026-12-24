@@ -296,7 +296,7 @@ export function AdminOrderDetailPage() {
                   </div>
                   <div className="text-left tabular-nums">
                     <div className="font-bold">{fmtYer(item.lineTotalYer)}</div>
-                    <div className="text-xs text-olive">{fmtSar(item.lineTotalSar)}</div>
+                    <div className="text-xs text-olive">{fmtSar(item.lineTotalSar, order.sarRoundingModeSnapshot)}</div>
                   </div>
                 </li>
               ))}
@@ -337,7 +337,7 @@ export function AdminOrderDetailPage() {
             </div>
             <div className="flex justify-between rounded-xl bg-olive text-sand-white px-3.5 py-2.5 font-bold">
               <span>المقابل (سعودي مثبّت)</span>
-              <span className="text-sun tabular-nums">{fmtSar(order.totalSarSnapshot)}</span>
+              <span className="text-sun tabular-nums">{fmtSar(order.totalSarSnapshot, order.sarRoundingModeSnapshot)}</span>
             </div>
             <p className="text-[11px] text-ink-soft text-center tabular-nums">
               سعر الصرف وقت الطلب: 1 ر.س = {order.exchangeRateSnapshot} ر.ي

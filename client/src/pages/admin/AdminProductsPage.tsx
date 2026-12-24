@@ -141,7 +141,17 @@ export function AdminProductsPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['admin-products'] }),
       queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] }),
-      queryClient.invalidateQueries({ queryKey: ['products'] }),
+      queryClient.invalidateQueries({
+        predicate: (query) => {
+          const key = String(query.queryKey[0] ?? '');
+          return (
+            key === 'products' ||
+            key === 'products-featured' ||
+            key === 'products-catalog' ||
+            key === 'product'
+          );
+        },
+      }),
     ]);
   };
 

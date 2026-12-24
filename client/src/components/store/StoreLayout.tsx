@@ -12,6 +12,7 @@ import {
   Phone,
   Mail,
   Clock,
+  MessageCircle,
 } from 'lucide-react';
 import { BrandLogo } from '../common/BrandLogo';
 import { CartDrawer } from './CartDrawer';
@@ -19,9 +20,23 @@ import { useSiteConfig } from '../../context/SiteConfigContext';
 import { useAuth } from '../../context/AuthContext';
 import { useCartStore } from '../../store/cartStore';
 
+function isExternalHref(href: string): boolean {
+  return href.startsWith('http://') || href.startsWith('https://');
+}
+
+function buildWaDigits(raw: string): string {
+  const digits = raw.replace(/[^\d]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) return digits.slice(2);
+  if (/^7[01378]\d{7}$/.test(digits)) return `967${digits}`;
+  if (/^07[01378]\d{7}$/.test(digits)) return `967${digits.slice(1)}`;
+  if (/^05\d{8}$/.test(digits)) return `966${digits.slice(1)}`;
+  return digits;
+}
+
 export function StoreLayout() {
   const { settings } = useSiteConfig();
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isPendingApproval } = useAuth();
   const openDrawer = useCartStore((s) => s.openDrawer);
   const totalCount = useCartStore((s) => s.items.reduce((sum, i) => sum + i.quantity, 0));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -54,16 +69,40 @@ export function StoreLayout() {
     youtube: 'يوتيوب',
   };
 
+  const accountHref = user
+    ? isAdmin
+      ? '/admin'
+      : isPendingApproval
+        ? '/activate-account'
+        : '/account/orders'
+    : '/auth';
+
+  const whatsappDigits = settings.contactWhatsappDisplay
+    ? buildWaDigits(settings.contactWhatsappDisplay)
+    : '';
+
   return (
     <div className="flex min-h-screen flex-col">
       {/* Announcement Bar (configured from Admin Settings) */}
       {settings.announcementEnabled && settings.announcementText && (
         <div className="bg-olive text-sand-white text-xs sm:text-[13px] font-medium py-2 px-4 text-center">
           {settings.announcementLink ? (
-            <Link to={settings.announcementLink} className="hover:underline inline-flex items-center gap-2">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-sun" />
-              {settings.announcementText}
-            </Link>
+            isExternalHref(settings.announcementLink) ? (
+              <a
+                href={settings.announcementLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline inline-flex items-center gap-2"
+              >
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-sun" />
+                {settings.announcementText}
+              </a>
+            ) : (
+              <Link to={settings.announcementLink} className="hover:underline inline-flex items-center gap-2">
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-sun" />
+                {settings.announcementText}
+              </Link>
+            )
           ) : (
             <span>{settings.announcementText}</span>
           )}
@@ -126,12 +165,24 @@ export function StoreLayout() {
             )}
 
             <Link
-              to={user ? (isAdmin ? '/admin' : '/account/orders') : '/auth'}
-              className="flex h-10 items-center gap-1.5 rounded-xl bg-sand-white/80 border border-olive/15 px-3 text-sm font-semibold text-olive-deep hover:bg-sand-white"
-              title={user ? user.name : 'تسجيل الدخول'}
+              to={accountHref}
+              className={`flex h-10 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold ${
+                isPendingApproval
+                  ? 'bg-amber-100 border-amber-400 text-amber-950 hover:bg-amber-200'
+                  : 'bg-sand-white/80 border-olive/15 text-olive-deep hover:bg-sand-white'
+              }`}
+              title={
+                user
+                  ? isPendingApproval
+                    ? 'حسابك بانتظار التفعيل — اضغط للمتابعة'
+                    : user.name
+                  : 'تسجيل الدخول'
+              }
             >
               {isAdmin ? <ShieldCheck className="h-4 w-4 text-olive" /> : <User className="h-4 w-4 text-olive" />}
-              <span className="hidden sm:inline">{user ? user.name.split(' ')[0] : 'حسابي'}</span>
+              <span className="hidden sm:inline">
+                {user ? (isPendingApproval ? 'تفعيل الحساب' : user.name.split(' ')[0]) : 'حسابي'}
+              </span>
             </Link>
 
             <button
@@ -228,7 +279,7 @@ export function StoreLayout() {
                     تتبع طلبك وإعادة رفع الإيصال
                   </Link>
                 </li>
-                <li><Link to="/auth" className="hover:text-sun">حسابي / طلباتي</Link></li>
+                <li><Link to={accountHref} className="hover:text-sun">{user ? (isPendingApproval ? 'تفعيل حسابي' : 'حسابي / طلباتي') : 'تسجيل الدخول / حساب جديد'}</Link></li>
               </ul>
             </div>
 
@@ -239,6 +290,20 @@ export function StoreLayout() {
                   <li className="flex items-center gap-2">
                     <Phone className="h-4 w-4 text-sun shrink-0" />
                     <span dir="ltr" className="tabular-nums">{settings.contactPhone}</span>
+                  </li>
+                )}
+                {settings.contactWhatsappDisplay && whatsappDigits && (
+                  <li className="flex items-center gap-2">
+                    <MessageCircle className="h-4 w-4 text-sun shrink-0" />
+                    <a
+                      href={`https://wa.me/${whatsappDigits}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      dir="ltr"
+                      className="hover:text-sun tabular-nums"
+                    >
+                      {settings.contactWhatsappDisplay}
+                    </a>
                   </li>
                 )}
                 {settings.contactEmail && (

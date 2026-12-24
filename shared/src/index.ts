@@ -157,10 +157,43 @@ export interface PublicSitePayload {
   paymentAccounts: PaymentAccountDTO[];
 }
 
+export const ACCOUNT_STATUSES = ['PENDING_APPROVAL', 'ACTIVE', 'SUSPENDED'] as const;
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
+
+export const ACCOUNT_STATUS_LABELS: Record<AccountStatus, string> = {
+  PENDING_APPROVAL: 'بانتظار التفعيل',
+  ACTIVE: 'مفعّل',
+  SUSPENDED: 'موقوف',
+};
+
+export const VERIFICATION_METHODS = ['NONE', 'TELEGRAM', 'WHATSAPP', 'ADMIN'] as const;
+export type VerificationMethod = (typeof VERIFICATION_METHODS)[number];
+
+export const VERIFICATION_METHOD_LABELS: Record<VerificationMethod, string> = {
+  NONE: 'غير موثّق',
+  TELEGRAM: 'تيليجرام',
+  WHATSAPP: 'واتساب',
+  ADMIN: 'الإدارة',
+};
+
 export interface AuthUserDTO {
   id: string;
   name: string;
   phone: string;
   role: 'CUSTOMER' | 'ADMIN';
+  status: AccountStatus;
+  verificationMethod: VerificationMethod;
+  verifiedAt: string | null;
+  telegramLinked: boolean;
+  whatsappVerificationCode: string | null;
   createdAt: string;
 }
+
+export interface TelegramPairingCipherDTO {
+  cipher: string;
+  expiresAt: string;
+  botUsername: string;
+  deepLink: string | null;
+  telegramEnabled: boolean;
+}
+

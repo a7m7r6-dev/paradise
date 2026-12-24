@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { normalizePhoneNumber } from './phone.js';
+import { normalizeDigits, normalizePhoneNumber } from './phone.js';
 import { ORDER_STATUSES } from './order-status.js';
 
 export const sarRoundingModeSchema = z.enum([
@@ -152,27 +152,41 @@ export const productVariantInputSchema = z.object({
   sortOrder: z.coerce.number().int().min(0).max(9999).default(0),
 });
 
-export const productSchema = z.object({
-  categoryId: z.string().trim().min(1, 'القسم مطلوب'),
-  nameAr: z.string().trim().min(2, 'اسم المنتج مطلوب').max(160),
-  slug: z
-    .string()
-    .trim()
-    .min(2)
-    .max(160)
-    .regex(/^[a-z0-9-]+$/, 'الرابط المختصر يجب أن يحتوي أحرفاً إنجليزية صغيرة وأرقاماً وشرطات فقط'),
-  sku: z.string().trim().max(60).optional().nullable(),
-  shortDescriptionAr: z.string().trim().max(260).default(''),
-  descriptionAr: z.string().trim().max(5000).default(''),
-  priceYer: z.coerce.number().int().positive('السعر بالريال اليمني يجب أن يكون أكبر من صفر').max(100000000),
-  compareAtPriceYer: z.coerce.number().int().positive().max(100000000).nullable().optional(),
-  stock: z.coerce.number().int().min(0).max(1000000).default(0),
-  lowStockThreshold: z.coerce.number().int().min(0).max(1000).default(5),
-  hasVariants: z.boolean().default(false),
-  isFeatured: z.boolean().default(false),
-  isActive: z.boolean().default(true),
-  variants: z.array(productVariantInputSchema).default([]),
-});
+export const productSchema = z
+  .object({
+    categoryId: z.string().trim().min(1, 'القسم مطلوب'),
+    nameAr: z.string().trim().min(2, 'اسم المنتج مطلوب').max(160),
+    slug: z
+      .string()
+      .trim()
+      .min(2)
+      .max(160)
+      .regex(/^[a-z0-9-]+$/, 'الرابط المختصر يجب أن يحتوي أحرفاً إنجليزية صغيرة وأرقاماً وشرطات فقط'),
+    sku: z.string().trim().max(60).optional().nullable(),
+    shortDescriptionAr: z.string().trim().max(260).default(''),
+    descriptionAr: z.string().trim().max(5000).default(''),
+    priceYer: z.coerce.number().int().positive('السعر بالريال اليمني يجب أن يكون أكبر من صفر').max(100000000),
+    compareAtPriceYer: z.coerce.number().int().positive().max(100000000).nullable().optional(),
+    stock: z.coerce.number().int().min(0).max(1000000).default(0),
+    lowStockThreshold: z.coerce.number().int().min(0).max(1000).default(5),
+    hasVariants: z.boolean().default(false),
+    isFeatured: z.boolean().default(false),
+    isActive: z.boolean().default(true),
+    variants: z.array(productVariantInputSchema).max(50, 'الحد الأقصى لعدد الخيارات هو 50').default([]),
+  })
+  .superRefine((val, ctx) => {
+    if (
+      val.compareAtPriceYer !== null &&
+      val.compareAtPriceYer !== undefined &&
+      val.compareAtPriceYer <= val.priceYer
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['compareAtPriceYer'],
+        message: 'السعر قبل الخصم يجب أن يكون أكبر من السعر الحالي',
+      });
+    }
+  });
 
 export const orderItemRequestSchema = z.object({
   productId: z.string().trim().min(1),
@@ -189,7 +203,7 @@ export const createOrderPayloadSchema = z.object({
   paymentAccountId: z.string().trim().min(1, 'يرجى اختيار حساب الدفع المحول إليه'),
   senderName: z.string().trim().max(120).optional().default(''),
   transferReference: z.string().trim().max(100).optional().default(''),
-  items: z.array(orderItemRequestSchema).min(1, 'السلة فارغة'),
+  items: z.array(orderItemRequestSchema).min(1, 'السلة فارغة').max(50, 'تجاوزت السلة الحد الأقصى لعدد الأصناف'),
 });
 
 export const trackOrderSchema = z.object({
@@ -199,7 +213,37 @@ export const trackOrderSchema = z.object({
     .min(4, 'رقم الطلب مطلوب')
     .max(40)
     .transform((v) => v.toUpperCase()),
-  customerPhone: phoneSchema,
+  customerPhone: phoneSchema.optional(),
+});
+
+export const verifyActivationCodeSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .transform((v) => normalizeDigits(v).replace(/\s+/g, ''))
+    .pipe(z.string().regex(/^\d{6}$/, 'كود التفعيل يجب أن يتكون من 6 أرقام')),
+});
+
+export const adminUpdateUserStatusSchema = z.object({
+  status: z.enum(['PENDING_APPROVAL', 'ACTIVE', 'SUSPENDED']),
+  verificationMethod: z.enum(['WHATSAPP', 'ADMIN']).optional(),
+});
+
+export const cartValidateSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: z.string().trim().min(1),
+        variantId: z.string().trim().min(1).nullable().optional(),
+      })
+    )
+    .max(50, 'تجاوزت السلة الحد الأقصى لعدد الأصناف'),
+});
+
+export const currencyPreviewQuerySchema = z.object({
+  amountYer: z.coerce.number().min(0, 'المبلغ لا يمكن أن يكون سالباً').max(1_000_000_000).default(0),
+  rate: z.coerce.number().positive('سعر الصرف يجب أن يكون أكبر من صفر').max(100_000).default(140),
+  mode: sarRoundingModeSchema.default('CEIL_INT'),
 });
 
 export const reviewReceiptSchema = z
@@ -233,3 +277,7 @@ export type ProductInput = z.infer<typeof productSchema>;
 export type ProductVariantInput = z.infer<typeof productVariantInputSchema>;
 export type CreateOrderPayload = z.infer<typeof createOrderPayloadSchema>;
 export type ReviewReceiptInput = z.infer<typeof reviewReceiptSchema>;
+export type VerifyActivationCodeInput = z.infer<typeof verifyActivationCodeSchema>;
+export type AdminUpdateUserStatusInput = z.infer<typeof adminUpdateUserStatusSchema>;
+export type CartValidateInput = z.infer<typeof cartValidateSchema>;
+export type CurrencyPreviewQueryInput = z.infer<typeof currencyPreviewQuerySchema>;

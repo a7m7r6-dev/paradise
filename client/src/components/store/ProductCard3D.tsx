@@ -42,7 +42,7 @@ export function ProductCard3D({ product }: ProductCard3DProps) {
     e.preventDefault();
     e.stopPropagation();
     if (isOutOfStock || product.hasVariants) return;
-    addItem({
+    const res = addItem({
       productId: product.id,
       variantId: null,
       slug: product.slug,
@@ -53,7 +53,11 @@ export function ProductCard3D({ product }: ProductCard3DProps) {
       maxStock: product.stock,
       quantity: 1,
     });
-    toast.success(`تمت إضافة "${product.nameAr}" إلى السلة`);
+    if (res.added === 0) {
+      toast.warning(`وصلت للحد الأقصى المتوفر من "${product.nameAr}" في المخزون`);
+    } else {
+      toast.success(`تمت إضافة "${product.nameAr}" إلى السلة`);
+    }
   };
 
   return (

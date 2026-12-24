@@ -1,13 +1,27 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Minus, Plus, Trash2, ShoppingBag, ArrowLeft } from 'lucide-react';
+import { toast } from 'sonner';
 import { useCartStore } from '../../store/cartStore';
 import { useSiteConfig } from '../../context/SiteConfigContext';
 import { apiUrl } from '../../lib/api';
 
 export function CartPage() {
-  const { items, updateQuantity, removeItem, getSubtotalYer } = useCartStore();
+  const { items, updateQuantity, removeItem, getSubtotalYer, syncWithServer } = useCartStore();
   const { settings, fmtYer, fmtYerAsSar } = useSiteConfig();
   const subtotalYer = getSubtotalYer();
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    void syncWithServer().then((res) => {
+      if (res.removedCount > 0) {
+        toast.warning(`تمت إزالة ${res.removedCount} منتج غير متوفر حالياً من السلة`);
+      } else if (res.adjustedCount > 0 || res.priceChangedCount > 0) {
+        toast.info('تم تحديث الأسعار أو الكميات المتاحة في السلة');
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (items.length === 0) {
     return (

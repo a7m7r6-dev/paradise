@@ -187,7 +187,7 @@ export function ProductDetailPage() {
       return;
     }
     if (isOutOfStock) return;
-    addItem({
+    const res = addItem({
       productId: product.id,
       variantId: activeVariant?.id ?? null,
       slug: product.slug,
@@ -198,7 +198,13 @@ export function ProductDetailPage() {
       maxStock,
       quantity,
     });
-    toast.success(`تمت إضافة ${quantity} من "${product.nameAr}" إلى السلة`);
+    if (res.added === 0) {
+      toast.warning(`وصلت للحد الأقصى المتوفر (${maxStock}) من "${product.nameAr}" في السلة`);
+    } else if (res.reachedMaxStock) {
+      toast.info(`تمت إضافة ${res.added} قطعة (الحد الأقصى المتوفر بالمخزون)`);
+    } else {
+      toast.success(`تمت إضافة ${res.added} من "${product.nameAr}" إلى السلة`);
+    }
   };
 
   const handleStageClick = () => {

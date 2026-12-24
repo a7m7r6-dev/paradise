@@ -3,9 +3,11 @@ import type { SetupChecklistItem } from '@paradise/shared';
 import { prisma } from '../config/prisma.js';
 
 export async function getOrCreateSiteSettings(): Promise<SiteSettings> {
-  const existing = await prisma.siteSettings.findUnique({ where: { id: 1 } });
-  if (existing) return existing;
-  return prisma.siteSettings.create({ data: { id: 1 } });
+  return prisma.siteSettings.upsert({
+    where: { id: 1 },
+    update: {},
+    create: { id: 1 },
+  });
 }
 
 export async function computeSetupChecklist(settings: SiteSettings): Promise<SetupChecklistItem[]> {

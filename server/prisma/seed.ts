@@ -60,12 +60,19 @@ async function main() {
   const adminPasswordHash = await bcrypt.hash(env.ADMIN_SEED_PASSWORD, 12);
   await prisma.user.upsert({
     where: { phone: adminPhone },
-    update: {},
+    update: {
+      role: 'ADMIN',
+      status: 'ACTIVE',
+      verificationMethod: 'ADMIN',
+    },
     create: {
       name: env.ADMIN_SEED_NAME,
       phone: adminPhone,
       passwordHash: adminPasswordHash,
       role: 'ADMIN',
+      status: 'ACTIVE',
+      verificationMethod: 'ADMIN',
+      verifiedAt: new Date(),
     },
   });
 

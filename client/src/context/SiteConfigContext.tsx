@@ -6,6 +6,7 @@ import {
   formatYer,
   type PaymentAccountDTO,
   type PublicSitePayload,
+  type SarRoundingMode,
   type ShippingZoneDTO,
   type SiteConfigDTO,
 } from '@paradise/shared';
@@ -57,8 +58,18 @@ interface SiteConfigContextValue {
   refetchSite: () => Promise<void>;
   toSar: (amountYer: number) => number;
   fmtYer: (amountYer: number) => string;
-  fmtSar: (amountSar: number) => string;
+  fmtSar: (amountSar: number, roundingModeOverride?: SarRoundingMode) => string;
   fmtYerAsSar: (amountYer: number) => string;
+}
+
+function upsertMetaTag(attr: 'name' | 'property', key: string, content: string) {
+  let meta = document.querySelector(`meta[${attr}="${key}"]`);
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.setAttribute(attr, key);
+    document.head.appendChild(meta);
+  }
+  meta.setAttribute('content', content);
 }
 
 const SiteConfigContext = createContext<SiteConfigContextValue | null>(null);
@@ -75,18 +86,18 @@ export function SiteConfigProvider({ children }: { children: React.ReactNode }) 
   const shippingZones = data?.shippingZones ?? [];
   const paymentAccounts = data?.paymentAccounts ?? [];
 
-  // Keep document title, meta description, and favicon synced live with Admin Settings!
+  // Keep document title, meta description, OpenGraph tags, and favicon synced live with Admin Settings!
   useEffect(() => {
     const title = settings.seoTitle || `${settings.storeNameAr} | ${settings.storeNameEn}`;
+    const desc = settings.seoDescription || settings.descriptionAr;
     document.title = title;
 
-    let metaDesc = document.querySelector('meta[name="description"]');
-    if (!metaDesc) {
-      metaDesc = document.createElement('meta');
-      metaDesc.setAttribute('name', 'description');
-      document.head.appendChild(metaDesc);
+    upsertMetaTag('name', 'description', desc);
+    upsertMetaTag('property', 'og:title', title);
+    upsertMetaTag('property', 'og:description', desc);
+    if (settings.ogImageUrl) {
+      upsertMetaTag('property', 'og:image', apiUrl(settings.ogImageUrl));
     }
-    metaDesc.setAttribute('content', settings.seoDescription || settings.descriptionAr);
 
     if (settings.faviconUrl) {
       let link = document.querySelector('link[rel="icon"]');
@@ -97,14 +108,26 @@ export function SiteConfigProvider({ children }: { children: React.ReactNode }) 
       }
       link.setAttribute('href', apiUrl(settings.faviconUrl));
     }
-  }, [settings.seoTitle, settings.seoDescription, settings.storeNameAr, settings.storeNameEn, settings.descriptionAr, settings.faviconUrl]);
+  }, [
+    settings.seoTitle,
+    settings.seoDescription,
+    settings.storeNameAr,
+    settings.storeNameEn,
+    settings.descriptionAr,
+    settings.faviconUrl,
+    settings.ogImageUrl,
+  ]);
 
   const toSar = (amountYer: number) =>
     convertYerToSar(amountYer, settings.exchangeRateYerPerSar, settings.sarRoundingMode);
 
   const fmtYer = (amountYer: number) => formatYer(amountYer, settings.primaryCurrencyLabel);
-  const fmtSar = (amountSar: number) =>
-    formatSar(amountSar, settings.secondaryCurrencyLabel, settings.sarRoundingMode);
+  const fmtSar = (amountSar: number, roundingModeOverride?: SarRoundingMode) =>
+    formatSar(
+      amountSar,
+      settings.secondaryCurrencyLabel,
+      roundingModeOverride ?? settings.sarRoundingMode
+    );
   const fmtYerAsSar = (amountYer: number) => fmtSar(toSar(amountYer));
 
   const refetchSite = async () => {

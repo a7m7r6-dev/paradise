@@ -137,7 +137,7 @@ export function AdminSettingsPage() {
           heroTitleAr: form.heroTitleAr,
           heroSubtitleAr: form.heroSubtitleAr,
           heroCtaTextAr: form.heroCtaTextAr,
-          heroCtaLink: form.heroCtaLink ?? '/products',
+          heroCtaLink: form.heroCtaLink ?? '',
         }),
       });
       await Promise.all([
@@ -499,6 +499,21 @@ export function AdminSettingsPage() {
                 />
               </div>
               <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-emerald-900">
+                  رقم واتساب المتجر (للتواصل وتوثيق الحسابات)
+                </label>
+                <input
+                  dir="ltr"
+                  value={form.contactWhatsappDisplay}
+                  onChange={(e) => setForm({ ...form, contactWhatsappDisplay: e.target.value })}
+                  placeholder="+967770000000"
+                  className="input-paradise text-right tabular-nums"
+                />
+                <p className="text-[11px] text-ink-soft">
+                  يُستخدم تلقائياً لإنشاء رابط إرسال كود توثيق واتساب (wa.me) في صفحة تفعيل الحساب.
+                </p>
+              </div>
+              <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-olive-deep">البريد الإلكتروني</label>
                 <input
                   dir="ltr"
@@ -516,7 +531,7 @@ export function AdminSettingsPage() {
                   className="input-paradise"
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 md:col-span-2">
                 <label className="block text-xs font-bold text-olive-deep">ساعات العمل</label>
                 <input
                   value={form.workingHoursAr}
@@ -535,6 +550,7 @@ export function AdminSettingsPage() {
                   ['x', 'X (Twitter) URL'],
                   ['snapchat', 'Snapchat URL'],
                   ['telegram', 'Telegram URL'],
+                  ['youtube', 'YouTube URL'],
                 ] as const
               ).map(([key, placeholder]) => (
                 <div key={key} className="space-y-1">

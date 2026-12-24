@@ -1,30 +1,71 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api';
 import { BrandLogo } from '../../components/common/BrandLogo';
 
-export function AuthPage() {
-  const { login, register } = useAuth();
-  const navigate = useNavigate();
+function safeRedirect(raw: string | null): string | null {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  return raw;
+}
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+export function AuthPage() {
+  const { user, isLoading, login, register } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTarget = safeRedirect(searchParams.get('redirect'));
+  const switchAccount = searchParams.get('switch') === '1';
+
+  const [mode, setMode] = useState<'login' | 'register'>(
+    searchParams.get('mode') === 'register' ? 'register' : 'login'
+  );
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Redirect already authenticated users away from /auth unless explicitly switching accounts
+  useEffect(() => {
+    if (isLoading || !user || switchAccount) return;
+    if (user.role === 'ADMIN') {
+      navigate(redirectTarget ?? '/admin', { replace: true });
+    } else if (user.status === 'PENDING_APPROVAL') {
+      const target = redirectTarget
+        ? `/activate-account?redirect=${encodeURIComponent(redirectTarget)}`
+        : '/activate-account';
+      navigate(target, { replace: true });
+    } else {
+      navigate(redirectTarget ?? '/account/orders', { replace: true });
+    }
+  }, [isLoading, user, switchAccount, navigate, redirectTarget]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const user =
-        mode === 'login'
-          ? await login(phone, password)
-          : await register(name, phone, password);
-      toast.success(mode === 'login' ? `مرحباً بعودتك ${user.name}` : 'تم إنشاء حسابك بنجاح');
-      navigate(user.role === 'ADMIN' ? '/admin' : '/account/orders');
+      if (mode === 'login') {
+        const loggedUser = await login(phone, password);
+        if (loggedUser.status === 'PENDING_APPROVAL' && loggedUser.role !== 'ADMIN') {
+          toast.info('يرجى تفعيل حسابك عبر تيليجرام أو واتساب لإتمام طلباتك');
+          const target = redirectTarget
+            ? `/activate-account?redirect=${encodeURIComponent(redirectTarget)}`
+            : '/activate-account';
+          navigate(target, { replace: true });
+          return;
+        }
+        toast.success(`مرحباً بعودتك ${loggedUser.name}`);
+        navigate(loggedUser.role === 'ADMIN' ? redirectTarget ?? '/admin' : redirectTarget ?? '/account/orders', {
+          replace: true,
+        });
+      } else {
+        await register(name, phone, password);
+        toast.success('تم إنشاء حسابك! الخطوة الأخيرة: فعّل حسابك عبر تيليجرام أو واتساب');
+        const target = redirectTarget
+          ? `/activate-account?redirect=${encodeURIComponent(redirectTarget)}`
+          : '/activate-account';
+        navigate(target, { replace: true });
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'تعذر إتمام العملية');
     } finally {
@@ -39,8 +80,8 @@ export function AuthPage() {
           <BrandLogo />
           <p className="text-sm text-ink-soft">
             {mode === 'login'
-              ? 'سجّل الدخول برقم هاتفك لمتابعة طلباتك بسهولة'
-              : 'أنشئ حساباً جديداً لتتبع جميع طلباتك في مكان واحد'}
+              ? 'سجّل الدخول برقم هاتفك لإتمام وطلب ومتابعة طلباتك'
+              : 'أنشئ حساباً جديداً ثم فعّله خلال لحظات عبر تيليجرام أو واتساب'}
           </p>
         </div>
 
@@ -109,7 +150,7 @@ export function AuthPage() {
             disabled={submitting}
             className="w-full rounded-2xl py-3.5 text-base btn-sun disabled:opacity-60 cursor-pointer"
           >
-            {submitting ? 'جاري التحقق...' : mode === 'login' ? 'دخول' : 'إنشاء الحساب'}
+            {submitting ? 'جاري التحقق...' : mode === 'login' ? 'دخول' : 'إنشاء الحساب والمتابعة للتفعيل'}
           </button>
         </form>
       </div>

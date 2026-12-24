@@ -2,7 +2,9 @@ import {
   ORDER_STATUSES,
   normalizeDigits,
   normalizePhoneNumber,
+  type AccountStatus,
   type OrderStatus,
+  type VerificationMethod,
 } from '@paradise/shared';
 import { prisma } from '../config/prisma.js';
 
@@ -49,6 +51,12 @@ export interface AdminCustomerSummary {
   name: string;
   phone: string;
   isRegistered: boolean;
+  status: AccountStatus | null;
+  verificationMethod: VerificationMethod;
+  verifiedAt: string | null;
+  telegramLinked: boolean;
+  telegramUsername: string | null;
+  whatsappVerificationCode: string | null;
   ordersCount: number;
   totalSpentYer: number;
   totalSpentSar: number;
@@ -62,6 +70,7 @@ export interface AdminAnalyticsPayload {
     customersCount: number;
     registeredCustomersCount: number;
     guestBuyersCount: number;
+    pendingUsersCount: number;
     repeatCustomersCount: number;
     averageOrderValueYer: number;
     averageOrderValueSar: number;
@@ -104,12 +113,24 @@ async function buildCustomerDirectoryInternal(): Promise<{
   customers: AdminCustomerSummary[];
   registeredCustomersCount: number;
   guestBuyersCount: number;
+  pendingUsersCount: number;
   repeatCustomersCount: number;
 }> {
   const [registeredUsers, orders] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'CUSTOMER' },
-      select: { id: true, name: true, phone: true, createdAt: true },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        status: true,
+        verificationMethod: true,
+        verifiedAt: true,
+        telegramUserId: true,
+        telegramUsername: true,
+        whatsappVerificationCode: true,
+        createdAt: true,
+      },
       orderBy: { createdAt: 'desc' },
     }),
     prisma.order.findMany({
@@ -130,14 +151,23 @@ async function buildCustomerDirectoryInternal(): Promise<{
   const phoneByUserId = new Map<string, string>();
   const nonCancelledCountByKey = new Map<string, number>();
 
+  let pendingUsersCount = 0;
+
   for (const user of registeredUsers) {
     const phoneKey = normalizeCustomerKey(user.phone);
     phoneByUserId.set(user.id, phoneKey);
+    if (user.status === 'PENDING_APPROVAL') pendingUsersCount += 1;
     byPhone.set(phoneKey, {
       id: user.id,
       name: user.name,
       phone: phoneKey,
       isRegistered: true,
+      status: user.status,
+      verificationMethod: user.verificationMethod,
+      verifiedAt: user.verifiedAt ? user.verifiedAt.toISOString() : null,
+      telegramLinked: Boolean(user.telegramUserId),
+      telegramUsername: user.telegramUsername,
+      whatsappVerificationCode: user.whatsappVerificationCode,
       ordersCount: 0,
       totalSpentYer: 0,
       totalSpentSar: 0,
@@ -157,6 +187,12 @@ async function buildCustomerDirectoryInternal(): Promise<{
         name: order.customerName,
         phone: orderPhoneKey,
         isRegistered: false,
+        status: null,
+        verificationMethod: 'NONE',
+        verifiedAt: null,
+        telegramLinked: false,
+        telegramUsername: null,
+        whatsappVerificationCode: null,
         ordersCount: 0,
         totalSpentYer: 0,
         totalSpentSar: 0,
@@ -182,6 +218,8 @@ async function buildCustomerDirectoryInternal(): Promise<{
   }
 
   const customers = [...byPhone.values()].sort((a, b) => {
+    if (a.status === 'PENDING_APPROVAL' && b.status !== 'PENDING_APPROVAL') return -1;
+    if (b.status === 'PENDING_APPROVAL' && a.status !== 'PENDING_APPROVAL') return 1;
     if (b.totalSpentYer !== a.totalSpentYer) return b.totalSpentYer - a.totalSpentYer;
     if (b.ordersCount !== a.ordersCount) return b.ordersCount - a.ordersCount;
     const aTime = a.lastOrderAt ?? a.createdAt ?? '';
@@ -205,13 +243,14 @@ async function buildCustomerDirectoryInternal(): Promise<{
     customers,
     registeredCustomersCount,
     guestBuyersCount,
+    pendingUsersCount,
     repeatCustomersCount,
   };
 }
 
 /**
- * Merges registered CUSTOMER accounts and guest buyers by normalized phone.
- * Supports optional case-insensitive name and phone/digits search.
+ * Merges registered CUSTOMER accounts and legacy guest buyers by normalized phone.
+ * Supports case-insensitive name, phone/digits, WhatsApp verification code (WA-XXXXXX), and Telegram username search.
  */
 export async function getAdminCustomers(search = ''): Promise<AdminCustomerSummary[]> {
   const { customers } = await buildCustomerDirectoryInternal();
@@ -224,6 +263,8 @@ export async function getAdminCustomers(search = ''): Promise<AdminCustomerSumma
   return customers.filter((customer) => {
     if (customer.name.toLowerCase().includes(queryLower)) return true;
     if (customer.phone.toLowerCase().includes(queryLower)) return true;
+    if (customer.whatsappVerificationCode?.toLowerCase().includes(queryLower)) return true;
+    if (customer.telegramUsername?.toLowerCase().includes(queryLower)) return true;
     if (queryDigits.length > 0) {
       const phoneDigits = normalizeDigits(customer.phone).replace(/[\s\-().+]/g, '');
       if (phoneDigits.includes(queryDigits)) return true;
@@ -394,6 +435,7 @@ export async function getAdminDashboardAnalytics(
       customersCount: customerDirectory.customers.length,
       registeredCustomersCount: customerDirectory.registeredCustomersCount,
       guestBuyersCount: customerDirectory.guestBuyersCount,
+      pendingUsersCount: customerDirectory.pendingUsersCount,
       repeatCustomersCount: customerDirectory.repeatCustomersCount,
       averageOrderValueYer,
       averageOrderValueSar,

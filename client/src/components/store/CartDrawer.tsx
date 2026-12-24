@@ -1,13 +1,28 @@
+import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Plus, Minus, Trash2, ShoppingBag, ArrowLeft, Truck } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useCartStore } from '../../store/cartStore';
 import { useSiteConfig } from '../../context/SiteConfigContext';
 import { apiUrl } from '../../lib/api';
 
 export function CartDrawer() {
-  const { items, isDrawerOpen, closeDrawer, updateQuantity, removeItem, getSubtotalYer } = useCartStore();
+  const { items, isDrawerOpen, closeDrawer, updateQuantity, removeItem, getSubtotalYer, syncWithServer } =
+    useCartStore();
   const { settings, fmtYer, fmtYerAsSar } = useSiteConfig();
+
+  useEffect(() => {
+    if (!isDrawerOpen || items.length === 0) return;
+    void syncWithServer().then((res) => {
+      if (res.removedCount > 0) {
+        toast.warning(`تمت إزالة ${res.removedCount} منتج غير متوفر حالياً من السلة`);
+      } else if (res.adjustedCount > 0 || res.priceChangedCount > 0) {
+        toast.info('تم تحديث أسعار أو كميات بعض المنتجات حسب آخر حالة للمخزون');
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDrawerOpen]);
 
   const subtotalYer = getSubtotalYer();
   const threshold = settings.freeShippingThresholdYer;

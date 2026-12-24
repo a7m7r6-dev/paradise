@@ -145,12 +145,12 @@ export async function uploadPrivateReceipt(
 
 export function getSignedReceiptUrl(publicId: string, format: string, provider: string, ttlSeconds = 600): string {
   if (provider === 'cloudinary' && isCloudinaryConfigured) {
-    const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
-    return cloudinary.utils.private_download_url(publicId, format || 'jpg', {
+    return cloudinary.url(publicId, {
       resource_type: 'image',
       type: 'authenticated',
-      expires_at: expiresAt,
-      attachment: false,
+      sign_url: true,
+      secure: true,
+      format: format || 'jpg',
     });
   }
 

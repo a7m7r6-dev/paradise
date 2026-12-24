@@ -19,6 +19,7 @@ import { useSiteConfig } from '../../context/SiteConfigContext';
 interface VariantDraft {
   id?: string;
   labelAr: string;
+  attributes: Record<string, string>;
   sku: string;
   priceYer: string;
   stock: number;
@@ -151,6 +152,7 @@ export function AdminProductFormPage() {
       p.variants.map((v) => ({
         id: v.id,
         labelAr: v.labelAr,
+        attributes: v.attributes ?? {},
         sku: v.sku ?? '',
         priceYer: v.priceYer ? String(v.priceYer) : '',
         stock: v.stock,
@@ -158,6 +160,19 @@ export function AdminProductFormPage() {
       }))
     );
   }, [prodData?.product, isNew]);
+
+  const invalidateStorefrontProducts = () =>
+    queryClient.invalidateQueries({
+      predicate: (query) => {
+        const key = String(query.queryKey[0] ?? '');
+        return (
+          key === 'products' ||
+          key === 'products-featured' ||
+          key === 'products-catalog' ||
+          key === 'product'
+        );
+      },
+    });
 
   const resetFormForNew = () => {
     setNameAr('');
@@ -178,6 +193,13 @@ export function AdminProductFormPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const numPrice = Number(priceYer);
+    const numCompare = compareAtPriceYer ? Number(compareAtPriceYer) : null;
+    if (numCompare !== null && numCompare <= numPrice) {
+      toast.error('السعر قبل الخصم يجب أن يكون أكبر من السعر الحالي');
+      return;
+    }
+
     const addAnother = isNew && saveModeRef.current === 'another';
     saveModeRef.current = 'default';
 
@@ -190,8 +212,8 @@ export function AdminProductFormPage() {
         sku: sku.trim() || null,
         shortDescriptionAr: shortDescriptionAr.trim(),
         descriptionAr: descriptionAr.trim(),
-        priceYer: Number(priceYer),
-        compareAtPriceYer: compareAtPriceYer ? Number(compareAtPriceYer) : null,
+        priceYer: numPrice,
+        compareAtPriceYer: numCompare,
         stock: hasVariants ? 0 : Number(stock),
         lowStockThreshold: Number(lowStockThreshold),
         hasVariants,
@@ -201,7 +223,10 @@ export function AdminProductFormPage() {
           ? variants.map((v, idx) => ({
               id: v.id,
               labelAr: v.labelAr.trim(),
-              attributes: { الخيار: v.labelAr.trim() },
+              attributes:
+                v.attributes && Object.keys(v.attributes).length > 0
+                  ? v.attributes
+                  : { الخيار: v.labelAr.trim() },
               sku: v.sku.trim() || null,
               priceYer: v.priceYer ? Number(v.priceYer) : null,
               stock: Number(v.stock),
@@ -219,6 +244,7 @@ export function AdminProductFormPage() {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['admin-products'] }),
           queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] }),
+          invalidateStorefrontProducts(),
         ]);
         if (addAnother) {
           toast.success(`تم حفظ "${res.product.nameAr}" — النموذج جاهز لإضافة منتج جديد`);
@@ -236,7 +262,7 @@ export function AdminProductFormPage() {
           refetchProduct(),
           queryClient.invalidateQueries({ queryKey: ['admin-products'] }),
           queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] }),
-          queryClient.invalidateQueries({ queryKey: ['products'] }),
+          invalidateStorefrontProducts(),
         ]);
         toast.success('تم حفظ تعديلات المنتج');
       }
@@ -255,9 +281,19 @@ export function AdminProductFormPage() {
       return;
     }
 
-    const toUpload = fileArray.slice(0, MAX_IMAGES_PER_PRODUCT);
-    if (fileArray.length > MAX_IMAGES_PER_PRODUCT) {
-      toast.warning(`يمكن رفع حتى ${MAX_IMAGES_PER_PRODUCT} صور في المرة الواحدة — سيتم رفع أول ${MAX_IMAGES_PER_PRODUCT} صور`);
+    const currentCount = prodData?.product.images.length ?? 0;
+    const remainingSlots = MAX_IMAGES_PER_PRODUCT - currentCount;
+    if (remainingSlots <= 0) {
+      toast.warning(`وصل هذا المنتج للحد الأقصى (${MAX_IMAGES_PER_PRODUCT} صور)`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    const toUpload = fileArray.slice(0, remainingSlots);
+    if (fileArray.length > remainingSlots) {
+      toast.warning(
+        `المتبقي المسموح به ${remainingSlots} صور فقط — سيتم رفع أول ${remainingSlots} صور`
+      );
     }
 
     setUploading(true);
@@ -268,7 +304,7 @@ export function AdminProductFormPage() {
       await Promise.all([
         refetchProduct(),
         queryClient.invalidateQueries({ queryKey: ['admin-products'] }),
-        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        invalidateStorefrontProducts(),
       ]);
       toast.success(
         toUpload.length === 1
@@ -301,7 +337,7 @@ export function AdminProductFormPage() {
       await Promise.all([
         refetchProduct(),
         queryClient.invalidateQueries({ queryKey: ['admin-products'] }),
-        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        invalidateStorefrontProducts(),
       ]);
       toast.success('تم تعيين الصورة الأساسية');
     } catch (err) {
@@ -320,7 +356,7 @@ export function AdminProductFormPage() {
       await Promise.all([
         refetchProduct(),
         queryClient.invalidateQueries({ queryKey: ['admin-products'] }),
-        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        invalidateStorefrontProducts(),
       ]);
       toast.success('تم حذف الصورة');
     } catch (err) {
@@ -572,7 +608,7 @@ export function AdminProductFormPage() {
                     onClick={() =>
                       setVariants((prev) => [
                         ...prev,
-                        { labelAr: '', sku: '', priceYer: '', stock: 5, isActive: true },
+                        { labelAr: '', attributes: {}, sku: '', priceYer: '', stock: 5, isActive: true },
                       ])
                     }
                     className="inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs btn-olive cursor-pointer"
@@ -584,7 +620,7 @@ export function AdminProductFormPage() {
 
                 {variants.map((v, idx) => (
                   <div
-                    key={idx}
+                    key={v.id ?? idx}
                     className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center rounded-xl bg-sand-white p-3 border border-olive/15"
                   >
                     <input
@@ -596,19 +632,19 @@ export function AdminProductFormPage() {
                           prev.map((it, i) => (i === idx ? { ...it, labelAr: e.target.value } : it))
                         )
                       }
-                      className="sm:col-span-4 input-paradise py-2 text-xs"
+                      className="sm:col-span-3 input-paradise py-2 text-xs"
                     />
                     <input
                       type="number"
                       min="1"
-                      placeholder="سعر مخصص (اختياري)"
+                      placeholder="سعر مخصص"
                       value={v.priceYer}
                       onChange={(e) =>
                         setVariants((prev) =>
                           prev.map((it, i) => (i === idx ? { ...it, priceYer: e.target.value } : it))
                         )
                       }
-                      className="sm:col-span-3 input-paradise py-2 text-xs tabular-nums"
+                      className="sm:col-span-2 input-paradise py-2 text-xs tabular-nums"
                     />
                     <input
                       required
@@ -636,6 +672,19 @@ export function AdminProductFormPage() {
                       }
                       className="sm:col-span-2 input-paradise py-2 text-xs font-latin"
                     />
+                    <label className="sm:col-span-2 inline-flex items-center gap-1.5 text-xs font-bold text-olive-deep cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={v.isActive}
+                        onChange={(e) =>
+                          setVariants((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, isActive: e.target.checked } : it))
+                          )
+                        }
+                        className="h-4 w-4 accent-olive"
+                      />
+                      {v.isActive ? 'نشط' : 'مخفي'}
+                    </label>
                     <button
                       type="button"
                       onClick={() => setVariants((prev) => prev.filter((_, i) => i !== idx))}

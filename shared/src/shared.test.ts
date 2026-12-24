@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { convertYerToSar } from './currency.js';
 import { normalizePhoneNumber } from './phone.js';
 import { canTransitionOrderStatus } from './order-status.js';
+import {
+  currencyPreviewQuerySchema,
+  productSchema,
+  verifyActivationCodeSchema,
+} from './schemas.js';
 
 describe('convertYerToSar', () => {
   it('ceils to whole SAR integer by default without floating-point overshoot', () => {
@@ -55,5 +60,36 @@ describe('canTransitionOrderStatus', () => {
     assert.equal(canTransitionOrderStatus('PENDING_PAYMENT_REVIEW', 'DELIVERED'), false);
     assert.equal(canTransitionOrderStatus('CANCELLED', 'CONFIRMED'), false);
     assert.equal(canTransitionOrderStatus('DELIVERED', 'CANCELLED'), false);
+  });
+});
+
+describe('schemas validation', () => {
+  it('rejects compareAtPriceYer <= priceYer in productSchema', () => {
+    const base = {
+      categoryId: 'cat-1',
+      nameAr: 'منتج تجريبي',
+      slug: 'test-product',
+      priceYer: 10000,
+    };
+    assert.equal(productSchema.safeParse({ ...base, compareAtPriceYer: 10000 }).success, false);
+    assert.equal(productSchema.safeParse({ ...base, compareAtPriceYer: 9000 }).success, false);
+    assert.equal(productSchema.safeParse({ ...base, compareAtPriceYer: 12000 }).success, true);
+    assert.equal(productSchema.safeParse({ ...base, compareAtPriceYer: null }).success, true);
+  });
+
+  it('normalizes Arabic-Indic digits in verifyActivationCodeSchema', () => {
+    assert.deepEqual(verifyActivationCodeSchema.parse({ code: '١٢٣٤٥٦' }), { code: '123456' });
+    assert.deepEqual(verifyActivationCodeSchema.parse({ code: ' 654 321 ' }), { code: '654321' });
+    assert.equal(verifyActivationCodeSchema.safeParse({ code: '12345' }).success, false);
+    assert.equal(verifyActivationCodeSchema.safeParse({ code: 'abcdef' }).success, false);
+  });
+
+  it('validates currencyPreviewQuerySchema bounds and rounding mode', () => {
+    assert.equal(currencyPreviewQuerySchema.safeParse({ amountYer: 1400, rate: -10 }).success, false);
+    assert.equal(currencyPreviewQuerySchema.safeParse({ amountYer: 1400, rate: 140, mode: 'BAD' }).success, false);
+    const ok = currencyPreviewQuerySchema.parse({ amountYer: '14000', rate: '140', mode: 'EXACT_2' });
+    assert.equal(ok.amountYer, 14000);
+    assert.equal(ok.rate, 140);
+    assert.equal(ok.mode, 'EXACT_2');
   });
 });

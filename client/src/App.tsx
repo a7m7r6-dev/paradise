@@ -12,6 +12,7 @@ import { CartPage } from './pages/store/CartPage';
 import { CheckoutPage } from './pages/store/CheckoutPage';
 import { TrackOrderPage } from './pages/store/TrackOrderPage';
 import { AuthPage } from './pages/store/AuthPage';
+import { ActivateAccountPage } from './pages/store/ActivateAccountPage';
 import { AccountOrdersPage } from './pages/store/AccountOrdersPage';
 
 // Lazy-loaded Admin bundle so shoppers never download admin code
@@ -81,6 +82,7 @@ export default function App() {
                 <Route path="/checkout" element={<CheckoutPage />} />
                 <Route path="/track-order" element={<TrackOrderPage />} />
                 <Route path="/auth" element={<AuthPage />} />
+                <Route path="/activate-account" element={<ActivateAccountPage />} />
                 <Route path="/account/orders" element={<AccountOrdersPage />} />
               </Route>
 

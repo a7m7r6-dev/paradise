@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { PackageSearch, UploadCloud, AlertTriangle, CheckCircle2, Clock } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { PackageSearch, UploadCloud, AlertTriangle, CheckCircle2, Clock, Lock } from 'lucide-react';
 import { ORDER_STATUS_DESCRIPTIONS, ORDER_STATUS_LABELS, RECEIPT_STATUS_LABELS } from '@paradise/shared';
 import { toast } from 'sonner';
 import { ApiError, apiFetch, type OrderDTO } from '../../lib/api';
 import { useSiteConfig } from '../../context/SiteConfigContext';
+import { useAuth } from '../../context/AuthContext';
 import { OrderStatusBadge } from '../../components/common/OrderStatusBadge';
 
 export function TrackOrderPage() {
   const [searchParams] = useSearchParams();
   const { fmtYer, fmtSar } = useSiteConfig();
+  const { user, isLoading: authLoading, isActiveUser, isPendingApproval } = useAuth();
 
   const [orderNumber, setOrderNumber] = useState(searchParams.get('order') ?? '');
-  const [customerPhone, setCustomerPhone] = useState(searchParams.get('phone') ?? '');
   const [order, setOrder] = useState<OrderDTO | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -22,13 +23,13 @@ export function TrackOrderPage() {
   const [transferRef, setTransferRef] = useState('');
   const [uploading, setUploading] = useState(false);
 
-  const performLookup = async (ordNo: string, phone: string) => {
-    if (!ordNo.trim() || !phone.trim()) return;
+  const performLookup = async (ordNo: string) => {
+    if (!ordNo.trim() || !user || !isActiveUser) return;
     setLoading(true);
     try {
       const res = await apiFetch<{ order: OrderDTO }>('/api/orders/track', {
         method: 'POST',
-        body: JSON.stringify({ orderNumber: ordNo.trim(), customerPhone: phone.trim() }),
+        body: JSON.stringify({ orderNumber: ordNo.trim() }),
       });
       setOrder(res.order);
     } catch (err) {
@@ -41,16 +42,27 @@ export function TrackOrderPage() {
 
   useEffect(() => {
     const o = searchParams.get('order');
-    const p = searchParams.get('phone');
-    if (o && p) {
-      void performLookup(o, p);
+    if (o && user && isActiveUser) {
+      void performLookup(o);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user?.id, isActiveUser]);
 
   const handleSubmitLookup = (e: React.FormEvent) => {
     e.preventDefault();
-    void performLookup(orderNumber, customerPhone);
+    void performLookup(orderNumber);
+  };
+
+  const handleSelectFile = (file: File | null) => {
+    if (!file) {
+      setNewFile(null);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('حجم صورة الإيصال يجب ألا يتجاوز 5 ميجابايت');
+      return;
+    }
+    setNewFile(file);
   };
 
   const handleReupload = async (e: React.FormEvent) => {
@@ -62,7 +74,6 @@ export function TrackOrderPage() {
     setUploading(true);
     try {
       const form = new FormData();
-      form.set('customerPhone', customerPhone.trim() || order.customerPhone);
       form.set('senderName', senderName.trim());
       form.set('transferReference', transferRef.trim());
       form.set('receipt', newFile);
@@ -83,6 +94,46 @@ export function TrackOrderPage() {
     }
   };
 
+  if (authLoading) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12">
+        <div className="h-64 animate-pulse rounded-[2rem] bg-sand-light" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <div className="surface-plinth rounded-[2rem] p-8 space-y-4">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-olive text-sun">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h1 className="text-2xl font-bold text-olive-deep">سجّل الدخول لتتبع طلباتك</h1>
+          <p className="text-sm text-ink-soft">تظهر الطلبات لأصحاب الحسابات المفعّلة فقط لحماية خصوصية بياناتك.</p>
+          <Link to="/auth?redirect=/track-order" className="inline-flex rounded-xl px-6 py-3 text-sm btn-sun">
+            تسجيل الدخول
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (isPendingApproval) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <div className="surface-plinth rounded-[2rem] p-8 space-y-4">
+          <AlertTriangle className="mx-auto h-10 w-10 text-amber-700" />
+          <h1 className="text-2xl font-bold text-olive-deep">حسابك بانتظار التفعيل</h1>
+          <p className="text-sm text-ink-soft">فعّل حسابك أولاً عبر بوت تيليجرام أو واتساب المتجر.</p>
+          <Link to="/activate-account?redirect=/track-order" className="inline-flex rounded-xl px-6 py-3 text-sm btn-sun">
+            تفعيل الحساب
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   const latestRejectedReceipt = order?.receipts.find((r) => r.status === 'REJECTED_RETRY' || r.status === 'REJECTED_FINAL');
 
   return (
@@ -94,37 +145,27 @@ export function TrackOrderPage() {
           </span>
           <div>
             <h1 className="text-2xl font-bold text-olive-deep">تتبع الطلب</h1>
-            <p className="text-sm text-ink-soft">أدخل رقم الطلب ورقم الهاتف لمتابعة حالة التحويل والشحن.</p>
+            <p className="text-sm text-ink-soft">أدخل رقم الطلب لمتابعة حالة التحويل والشحن ضمن حسابك.</p>
           </div>
         </div>
 
         <form onSubmit={handleSubmitLookup} className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-9">
             <input
               required
               dir="ltr"
               value={orderNumber}
               onChange={(e) => setOrderNumber(e.target.value)}
-              placeholder="PRD-20261224-XXXX"
+              placeholder="PRD-20261224-XXXXXX"
               className="input-paradise text-right font-latin"
-            />
-          </div>
-          <div className="sm:col-span-5">
-            <input
-              required
-              dir="ltr"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="77XXXXXXX / 05XXXXXXX"
-              className="input-paradise text-right tabular-nums"
             />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="sm:col-span-2 rounded-xl px-4 py-3 text-sm btn-sun cursor-pointer"
+            className="sm:col-span-3 rounded-xl px-4 py-3 text-sm btn-sun cursor-pointer"
           >
-            {loading ? 'جاري البحث...' : 'بحث'}
+            {loading ? 'جاري البحث...' : 'بحث عن الطلب'}
           </button>
         </form>
       </div>
@@ -187,12 +228,12 @@ export function TrackOrderPage() {
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
-                    onChange={(e) => setNewFile(e.target.files?.[0] ?? null)}
+                    onChange={(e) => handleSelectFile(e.target.files?.[0] ?? null)}
                     className="sr-only"
                   />
                   <UploadCloud className="h-6 w-6 text-amber-700 mb-1" />
                   <span className="text-sm font-bold text-amber-950">
-                    {newFile ? newFile.name : 'اضغط لاختيار صورة الإيصال الجديد'}
+                    {newFile ? newFile.name : 'اضغط لاختيار صورة الإيصال الجديد (حد أقصى 5 ميجابايت)'}
                   </span>
                 </label>
 
@@ -213,7 +254,9 @@ export function TrackOrderPage() {
               </div>
               <div className="rounded-xl bg-sand-white/75 p-3">
                 <span className="text-xs text-ink-soft block">المقابل بالسعودي</span>
-                <span className="font-bold text-olive tabular-nums">{fmtSar(order.totalSarSnapshot)}</span>
+                <span className="font-bold text-olive tabular-nums">
+                  {fmtSar(order.totalSarSnapshot, order.sarRoundingModeSnapshot)}
+                </span>
               </div>
               <div className="rounded-xl bg-sand-white/75 p-3">
                 <span className="text-xs text-ink-soft block">سعر الصرف المثبّت</span>

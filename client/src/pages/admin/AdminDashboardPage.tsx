@@ -839,11 +839,17 @@ export function AdminDashboardPage() {
         </div>
 
         <Link
-          to="/admin/customers"
-          className="surface-glass rounded-2xl p-5 hover:border-olive transition-colors"
+          to={
+            (stats.pendingUsersCount ?? 0) > 0
+              ? '/admin/customers?segment=PENDING'
+              : '/admin/customers'
+          }
+          className={`surface-glass rounded-2xl p-5 transition-colors ${
+            (stats.pendingUsersCount ?? 0) > 0 ? 'border-amber-400 hover:border-amber-500' : 'hover:border-olive'
+          }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-ink-soft">عدد العملاء</span>
+            <span className="text-xs font-bold text-ink-soft">العملاء والحسابات المنتظرة</span>
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-olive text-sand-white">
               <Users className="h-4 w-4" />
             </span>
@@ -851,8 +857,14 @@ export function AdminDashboardPage() {
           <div className="mt-3 text-3xl font-bold text-olive-deep tabular-nums">
             {stats.customersCount ?? 0}
           </div>
-          <p className="mt-1 text-xs text-olive font-semibold tabular-nums">
-            العملاء المتكررون: {stats.repeatCustomersCount ?? 0}
+          <p
+            className={`mt-1 text-xs font-semibold tabular-nums ${
+              (stats.pendingUsersCount ?? 0) > 0 ? 'text-amber-900' : 'text-olive'
+            }`}
+          >
+            {(stats.pendingUsersCount ?? 0) > 0
+              ? `${stats.pendingUsersCount} حساب بانتظار التفعيل!`
+              : `العملاء المتكررون: ${stats.repeatCustomersCount ?? 0}`}
           </p>
         </Link>
 
