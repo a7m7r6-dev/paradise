@@ -318,7 +318,7 @@ async function main() {
       compareAtPriceYer: null,
       stock: 18,
       hasVariants: false,
-      isFeatured: false,
+      isFeatured: true,
       imageUrl: '/seed/coffee.jpg',
       variants: [],
     },
